@@ -1,0 +1,98 @@
+package com.techwithkaushik.composeliveeditor
+
+import android.widget.FrameLayout
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import com.techwithkaushik.composeliveeditor.compiler.*
+import kotlinx.coroutines.*
+import java.io.File
+
+@Composable
+internal fun XmlPreviewPanel(source: String, file: File?, workspace: File, onClose: () -> Unit) {
+    val context = LocalContext.current
+    val engine = remember(context) {
+        val platforms = AndroidJarProvider(File(context.filesDir, "sdk"))
+        val compiler = Aapt2Compiler(NativeToolRunner(context))
+        val resolver = MavenDependencyResolver(MavenArtifactCache(File(context.filesDir, "maven")))
+        XmlPreviewEngine(ResourceApkBuilder(DependencyManager(resolver, compiler), compiler, platforms), platforms)
+    }
+    var build by remember { mutableStateOf<XmlPreviewEngine.Build?>(null) }
+    var rendered by remember { mutableStateOf<XmlPreviewEngine.Rendered?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var theme by remember { mutableStateOf("") }
+    var dependencies by remember { mutableStateOf("") }
+    var offline by remember { mutableStateOf(false) }
+    val packageName = "preview.project"
+    DisposableEffect(Unit) {
+        onDispose { rendered?.close(); build?.close() }
+    }
+    LaunchedEffect(source, file, theme, dependencies, offline) {
+        delay(700)
+        busy = true
+        error = null
+        var candidate: XmlPreviewEngine.Build? = null
+        try {
+            val layout = file?.nameWithoutExtension ?: "preview"
+            require(layout.matches(Regex("[a-z][a-z0-9_]*"))) { "Invalid Android layout filename" }
+            withContext(Dispatchers.IO + NonCancellable) {
+                val root = File(context.cacheDir, "xml-preview").apply { mkdirs() }
+                val staging = java.nio.file.Files.createTempDirectory(root.toPath(), "input-").toFile()
+                try {
+                    val res = File(staging, "res").apply { mkdirs() }
+                    val original = file?.parentFile?.parentFile
+                    if (original?.name == "res" && original.isDirectory) original.copyRecursively(res, overwrite = true)
+                    File(res, "layout").apply { mkdirs() }.resolve("$layout.xml").writeText(source)
+                    val manifest = File(staging, "AndroidManifest.xml")
+                    manifest.writeText("<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\" package=\"$packageName\"><application/></manifest>")
+                    val roots = dependencies.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.map {
+                        val parts = it.split(':')
+                        require(parts.size == 3) { "Use group:artifact:version: $it" }
+                        MavenDependencyResolver.Dependency(MavenArtifactCache.Coordinate(parts[0], parts[1], parts[2]))
+                    }.toList()
+                    val libs = File(workspace, "libs").listFiles().orEmpty().filter { it.isFile && it.extension in setOf("aar", "jar") }
+                    candidate = engine.build(XmlPreviewEngine.Request(ResourceApkBuilder.Request(
+                        resourceDirectory = res, manifest = manifest, mavenDependencies = roots,
+                        localLibraries = libs, offline = offline
+                    )), root)
+                } finally { staging.deleteRecursively() }
+            }
+            currentCoroutineContext().ensureActive()
+            val next = engine.render(context, checkNotNull(candidate), packageName, layout, theme.trim().ifEmpty { null })
+            rendered?.close()
+            build?.close()
+            build = candidate
+            candidate = null
+            rendered = next
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { error = e.message ?: e.javaClass.simpleName }
+        catch (e: LinkageError) { error = e.message ?: e.javaClass.simpleName }
+        finally { candidate?.close(); busy = false }
+    }
+    AlertDialog(onDismissRequest = onClose, title = { Text("XML live preview") }, text = {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(dependencies, { dependencies = it }, label = { Text("Maven dependencies (one per line)") })
+            OutlinedTextField(theme, { theme = it }, label = { Text("Theme resource name (optional)") }, singleLine = true)
+            Row { Checkbox(offline, { offline = it }); Text("Offline cache") }
+            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            val view = rendered?.view
+            AndroidView(factory = { FrameLayout(it) }, modifier = Modifier.fillMaxWidth().height(320.dp), update = { frame ->
+                if (frame.childCount != 1 || frame.getChildAt(0) !== view) {
+                    frame.removeAllViews()
+                    if (view != null) {
+                        (view.parent as? android.view.ViewGroup)?.removeView(view)
+                        frame.addView(view)
+                    }
+                }
+            })
+        }
+    }, confirmButton = { TextButton(onClick = onClose) { Text("Close") } })
+}
