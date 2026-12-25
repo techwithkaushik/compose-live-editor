@@ -21,7 +21,8 @@ class ResourceApkBuilder(
         val targetSdk: Int = 36,
         val offline: Boolean = false,
         val manifestPlaceholders: Map<String, String> = emptyMap(),
-        val includeKotlinStdlib: Boolean = false
+        val includeKotlinStdlib: Boolean = false,
+        val projectModules: List<PreviewProjectDiscovery.Project> = emptyList()
     )
 
     data class Result(
@@ -52,14 +53,30 @@ class ResourceApkBuilder(
             val libraries = dependencies.prepare(
                 roots, request.localLibraries, directory, request.offline
             )
+            val moduleManifests = request.projectModules.mapIndexed { index, module ->
+                val factory = javax.xml.parsers.DocumentBuilderFactory.newInstance()
+                factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+                val document = factory.newDocumentBuilder().parse(module.manifest)
+                document.documentElement.setAttribute("package", module.packageName)
+                File(directory, "module-$index.xml").also {
+                    javax.xml.transform.TransformerFactory.newInstance().newTransformer().transform(
+                        javax.xml.transform.dom.DOMSource(document), javax.xml.transform.stream.StreamResult(it))
+                }
+            }
+            val moduleResources = request.projectModules.mapIndexedNotNull { index, module ->
+                val res = File(module.main, "res")
+                if (res.isDirectory && res.walkTopDown().any { it.isFile })
+                    compiler.compile(res, File(directory, "module-$index.zip"), directory)
+                else null
+            }
             val mergedManifest = manifestMerger.merge(
-                request.manifest, libraries.manifests, File(directory, "AndroidManifest.xml"),
+                request.manifest, moduleManifests.reversed() + libraries.manifests, File(directory, "AndroidManifest.xml"),
                 request.manifestPlaceholders, request.minSdk, request.targetSdk
             )
             val application = compiler.compile(
                 request.resourceDirectory, File(directory, "application.zip"), directory
             )
-            val assetInputs = libraries.assets + listOfNotNull(request.assets)
+            val assetInputs = libraries.assets + request.projectModules.mapNotNull { it.assets } + listOfNotNull(request.assets)
             val assets = if (assetInputs.isEmpty()) null else
                 assetMerger.merge(assetInputs, File(directory, "assets"))
             val sources = File(directory, "generated")
@@ -67,17 +84,17 @@ class ResourceApkBuilder(
                 Aapt2Compiler.LinkRequest(
                     androidJar = platform,
                     manifest = mergedManifest,
-                    compiledResources = libraries.compiledResources + application,
+                    compiledResources = libraries.compiledResources + moduleResources + application,
                     outputApk = File(directory, "resources.apk"),
                     generatedSources = sources,
                     minSdk = request.minSdk,
                     targetSdk = request.targetSdk,
-                    extraPackages = libraries.resourcePackages,
+                    extraPackages = libraries.resourcePackages + request.projectModules.map { it.packageName },
                     assets = assets
                 ), directory
             )
             return Result(directory, apk, sources, libraries.jars,
-                libraries.manifests, libraries.nativeLibraries)
+                libraries.manifests + moduleManifests, libraries.nativeLibraries)
         } catch (e: Exception) {
             directory.deleteRecursively()
             throw e
