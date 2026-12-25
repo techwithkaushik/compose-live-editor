@@ -30,7 +30,7 @@ internal fun XmlPreviewPanel(source: String, file: File?, workspace: File, onClo
     var theme by remember { mutableStateOf("") }
     var dependencies by remember { mutableStateOf("") }
     var offline by remember { mutableStateOf(false) }
-    val packageName = "preview.project"
+
     DisposableEffect(Unit) {
         onDispose { rendered?.close(); build?.close() }
     }
@@ -39,6 +39,7 @@ internal fun XmlPreviewPanel(source: String, file: File?, workspace: File, onClo
         busy = true
         error = null
         var candidate: XmlPreviewEngine.Build? = null
+        var packageName = "preview.project"
         try {
             val layout = file?.nameWithoutExtension ?: "preview"
             require(layout.matches(Regex("[a-z][a-z0-9_]*"))) { "Invalid Android layout filename" }
@@ -47,11 +48,21 @@ internal fun XmlPreviewPanel(source: String, file: File?, workspace: File, onClo
                 val staging = java.nio.file.Files.createTempDirectory(root.toPath(), "input-").toFile()
                 try {
                     val res = File(staging, "res").apply { mkdirs() }
-                    val original = file?.parentFile?.parentFile
+                    val project = PreviewProjectDiscovery().discover(file, workspace)
+                    packageName = project?.packageName ?: "preview.project"
+                    val original = project?.main?.resolve("res") ?: file?.parentFile?.parentFile
                     if (original?.name == "res" && original.isDirectory) original.copyRecursively(res, overwrite = true)
                     File(res, "layout").apply { mkdirs() }.resolve("$layout.xml").writeText(source)
                     val manifest = File(staging, "AndroidManifest.xml")
                     manifest.writeText("<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\" package=\"$packageName\"><application/></manifest>")
+                    project?.let {
+                        val factory = javax.xml.parsers.DocumentBuilderFactory.newInstance()
+                        factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+                        val document = factory.newDocumentBuilder().parse(it.manifest)
+                        document.documentElement.setAttribute("package", packageName)
+                        javax.xml.transform.TransformerFactory.newInstance().newTransformer().transform(
+                            javax.xml.transform.dom.DOMSource(document), javax.xml.transform.stream.StreamResult(manifest))
+                    }
                     val roots = dependencies.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.map {
                         val parts = it.split(':')
                         require(parts.size == 3) { "Use group:artifact:version: $it" }
@@ -59,9 +70,9 @@ internal fun XmlPreviewPanel(source: String, file: File?, workspace: File, onClo
                     }.toList()
                     val libs = File(workspace, "libs").listFiles().orEmpty().filter { it.isFile && it.extension in setOf("aar", "jar") }
                     candidate = engine.build(XmlPreviewEngine.Request(ResourceApkBuilder.Request(
-                        resourceDirectory = res, manifest = manifest, mavenDependencies = roots,
-                        localLibraries = libs, offline = offline
-                    )), root)
+                        resourceDirectory = res, manifest = manifest, mavenDependencies = (roots + project?.dependencies.orEmpty()).distinctBy { it.coordinate.group to it.coordinate.artifact },
+                        localLibraries = (libs + project?.libraries.orEmpty()).distinct(), assets = project?.assets, offline = offline
+                    ), sourceDirectories = project?.sources.orEmpty()), root)
                 } finally { staging.deleteRecursively() }
             }
             currentCoroutineContext().ensureActive()
