@@ -8,7 +8,7 @@ object XmlResourceRename {
     data class Plan(val oldName: String, val newName: String, val changes: List<Change>, val moves: List<Move> = emptyList())
     fun plan(workspace: File, source: String, cursor: Int, active: File?, newName: String): Plan {
         require(Regex("[a-zA-Z_][a-zA-Z0-9_]*").matches(newName)) { "Invalid resource identifier" }
-        val selected = Regex("""@\+?(id|string|color|dimen|bool|integer|layout|drawable|mipmap|font|menu|anim|animator|xml|raw|navigation)/([A-Za-z_][A-Za-z0-9_]*)""").findAll(source)
+        val selected = Regex("""@\+?(id|string|color|dimen|bool|integer|plurals|array|layout|drawable|mipmap|font|menu|anim|animator|xml|raw|navigation)/([A-Za-z_][A-Za-z0-9_]*)""").findAll(source)
             .firstOrNull { cursor in it.range.first..(it.range.last+1) } ?: error("Select a supported resource reference")
         val type = selected.groupValues[1]
         val old = selected.groupValues[2]
@@ -56,8 +56,9 @@ object XmlResourceRename {
                 }
             }
             if (type != "id" && file.parentFile?.name?.substringBefore('-') == "values" && file.parentFile?.parentFile?.name == "res") {
-                val declarationPattern = Regex("""(<"""+type+"""\b[^<>]*?\bname\s*=\s*["'])"""+Regex.escape(old)+"""(["'])""")
-                val collision = Regex("""<"""+type+"""\b[^<>]*?\bname\s*=\s*["']"""+Regex.escape(newName)+"""["']""")
+                val declarationTag = if (type == "array") "(?:array|string-array|integer-array)" else type
+                val declarationPattern = Regex("""(<"""+declarationTag+"""\b[^<>]*?\bname\s*=\s*["'])"""+Regex.escape(old)+"""(["'])""")
+                val collision = Regex("""<"""+declarationTag+"""\b[^<>]*?\bname\s*=\s*["']"""+Regex.escape(newName)+"""["']""")
                 require(!collision.containsMatchIn(before)) { "Target resource already declared: "+file.name }
                 require(!Regex("""<item\b[^<>]*\btype\s*=\s*["']"""+type+"""["']""").containsMatchIn(before)) { "Generic item declarations require manual review" }
                 after = declarationPattern.replace(after) { match ->
