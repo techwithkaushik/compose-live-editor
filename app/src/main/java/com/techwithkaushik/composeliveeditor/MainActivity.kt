@@ -260,7 +260,16 @@ private fun ComposeEditorApp() {
         if (xmlMode) {
             delay(600)
             xmlKeywords = withContext(Dispatchers.IO) {
-                com.techwithkaushik.composeliveeditor.editor.XmlCompletionCatalog.keywords(workspaceDirectory)
+                val local = workspaceDirectory.walkTopDown().maxDepth(12)
+                    .onEnter { it.name !in setOf(".git", ".gradle", "build") }
+                    .filter { it.isFile && it.extension in setOf("aar", "jar") }.take(256).toList()
+                val cached = File(context.filesDir, "maven").walkTopDown()
+                    .filter { it.isFile && it.extension in setOf("aar", "jar") }.take(192).toList()
+                val sdk = File(context.filesDir, "sdk/platforms").walkTopDown()
+                    .filter { it.isFile && it.name == "android.jar" }.take(16).toList()
+                val imported = com.techwithkaushik.composeliveeditor.compiler.PreviewLibraryStore(context, workspaceDirectory).list()
+                val archiveSymbols = com.techwithkaushik.composeliveeditor.editor.XmlArchiveSymbols.collect(sdk + local + imported + cached)
+                (com.techwithkaushik.composeliveeditor.editor.XmlCompletionCatalog.keywords(workspaceDirectory).asList() + archiveSymbols).distinct().toTypedArray()
             }
         }
     }
