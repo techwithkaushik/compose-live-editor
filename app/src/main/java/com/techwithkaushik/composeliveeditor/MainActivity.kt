@@ -246,6 +246,7 @@ private fun ComposeEditorApp() {
         }
     }
 
+    var referenceResults by remember { mutableStateOf(emptyList<com.techwithkaushik.composeliveeditor.editor.XmlReferenceFinder.Reference>()) }
     var definitionTargets by remember { mutableStateOf(emptyList<com.techwithkaushik.composeliveeditor.editor.XmlDefinitionFinder.Target>()) }
     var pendingLine by remember { mutableStateOf<Int?>(null) }
     LaunchedEffect(activeFile, pendingLine) {
@@ -302,6 +303,37 @@ private fun ComposeEditorApp() {
     }
 
     MaterialTheme(colorScheme = if (darkTheme) darkColorScheme() else lightColorScheme()) {
+    if (referenceResults.isNotEmpty()) androidx.compose.material3.AlertDialog(
+        onDismissRequest = { referenceResults = emptyList() },
+        title = { Text("Resource references (" + referenceResults.size + ")") },
+        text = {
+            androidx.compose.foundation.lazy.LazyColumn(Modifier.height(300.dp)) {
+                items(referenceResults.size) { index ->
+                    val match = referenceResults[index]
+                    androidx.compose.material3.TextButton(onClick = {
+                        referenceResults = emptyList()
+                        coroutineScope.launch {
+                            val origin = activeFile
+                            val snapshot = source
+                            val loaded = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    origin?.writeText(snapshot)
+                                    if (match.file == origin) snapshot else match.file.readText()
+                                }
+                            }
+                            if (activeFile == origin && source == snapshot) loaded.onSuccess {
+                                activeFile = match.file
+                                source = it
+                                isDirty = false
+                                pendingLine = match.line
+                            }.onFailure { Toast.makeText(context, "Unable to open reference", Toast.LENGTH_SHORT).show() }
+                        }
+                    }) { Column { Text(match.file.relativeTo(workspaceDirectory).path + ":" + match.line + ":" + match.column); Text(match.preview, maxLines = 2) } }
+                }
+            }
+        },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = { referenceResults = emptyList() }) { Text("Close") } }
+    )
     if (definitionTargets.isNotEmpty()) androidx.compose.material3.AlertDialog(
         onDismissRequest = { definitionTargets = emptyList() },
         title = { Text("Go to definition") },
@@ -396,6 +428,20 @@ private fun ComposeEditorApp() {
                                 }
                             }
                         }) { Text("Definition") }
+                        if (xmlMode) androidx.compose.material3.TextButton(onClick = {
+                            val snapshot = source
+                            val origin = activeFile
+                            val cursor = editorController.cursorOffset()
+                            coroutineScope.launch {
+                                val matches = withContext(Dispatchers.IO) {
+                                    runCatching { com.techwithkaushik.composeliveeditor.editor.XmlReferenceFinder.find(workspaceDirectory, snapshot, cursor, origin) }.getOrDefault(emptyList())
+                                }
+                                if (source == snapshot && activeFile == origin) {
+                                    referenceResults = matches
+                                    if (matches.isEmpty()) Toast.makeText(context, "No resource references found", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }) { Text("References") }
                         IconButton(onClick = { showFileManager = true }) {
                             Icon(Icons.Filled.FolderOpen, contentDescription = "File explorer")
                         }
