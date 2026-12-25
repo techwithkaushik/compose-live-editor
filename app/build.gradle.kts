@@ -125,6 +125,7 @@ kotlin {
 }
 dependencies {
     implementation("com.android.tools:r8:8.13.17")
+    implementation("org.eclipse.jdt:ecj:3.38.0")
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.ktx)
