@@ -322,7 +322,8 @@ private fun ComposeEditorApp() {
         },
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
-            Column(Modifier.fillMaxSize()) {
+            var splitFraction by rememberSaveable { mutableFloatStateOf(0.5f) }
+            val editorContent: @Composable () -> Unit = {
                 SoraCodeEditor(
                     source = source,
                     xmlMode = xmlMode,
@@ -338,12 +339,38 @@ private fun ComposeEditorApp() {
                         canUndo = undoAvailable
                         canRedo = redoAvailable
                     },
-                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    modifier = Modifier.fillMaxSize(),
                 )
-                if (showPreview && xmlMode) {
-                    HorizontalDivider()
-                    XmlPreviewPanel(source, activeFile, workspaceDirectory, Modifier.fillMaxWidth().weight(1f)) { showPreview = false }
+            }
+            if (showPreview && xmlMode) {
+                BoxWithConstraints(Modifier.fillMaxSize()) {
+                    val horizontal = maxWidth > maxHeight && maxWidth >= 600.dp
+                    val extent = with(androidx.compose.ui.platform.LocalDensity.current) {
+                        (if (horizontal) maxWidth else maxHeight).toPx()
+                    }.coerceAtLeast(1f)
+                    val drag = Modifier.pointerInput(horizontal, extent) {
+                        detectDragGestures { change, amount ->
+                            change.consume()
+                            splitFraction = (splitFraction + (if (horizontal) amount.x else amount.y) / extent).coerceIn(0.2f, 0.8f)
+                        }
+                    }
+                    val dividerColor = MaterialTheme.colorScheme.outlineVariant
+                    if (horizontal) {
+                        Row(Modifier.fillMaxSize()) {
+                            Box(Modifier.weight(splitFraction).fillMaxSize()) { editorContent() }
+                            Box(Modifier.width(12.dp).fillMaxSize().background(dividerColor).then(drag))
+                            XmlPreviewPanel(source, activeFile, workspaceDirectory, Modifier.weight(1f - splitFraction).fillMaxSize()) { showPreview = false }
+                        }
+                    } else {
+                        Column(Modifier.fillMaxSize()) {
+                            Box(Modifier.weight(splitFraction).fillMaxSize()) { editorContent() }
+                            Box(Modifier.height(12.dp).fillMaxWidth().background(dividerColor).then(drag))
+                            XmlPreviewPanel(source, activeFile, workspaceDirectory, Modifier.weight(1f - splitFraction).fillMaxSize()) { showPreview = false }
+                        }
+                    }
                 }
+            } else {
+                Box(Modifier.fillMaxSize()) { editorContent() }
             }
             if (showPreview && !xmlMode) FloatingPreviewWindow(
                 result = previewResult,
