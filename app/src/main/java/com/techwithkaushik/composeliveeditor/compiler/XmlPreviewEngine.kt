@@ -95,10 +95,10 @@ class XmlPreviewEngine(
             val loader = PreviewClassLoader(context.classLoader).create(
                 build.bytecode.dexFiles, File(build.bytecode.directory, "optimized"), build.nativeDirectory
             )
-            val theme = if (themeName == null) android.R.style.Theme_Material_Light_NoActionBar
-                else session.resources.getIdentifier(themeName, "style", packageName).also {
-                    require(it != 0) { "Theme not found: $themeName" }
-                }
+            val declaredTheme = themeName ?: PreviewThemeResolver.declaredTheme(
+                File(build.resources.directory, "AndroidManifest.xml"), layoutName
+            )
+            val theme = PreviewThemeResolver.resolve(session.resources, packageName, declaredTheme)
             val previewContext = PreviewContext(context, session.resources, loader, packageName, theme)
             return Rendered(inflater.inflate(previewContext, layoutName, parent), session)
         } catch (failure: Throwable) {
