@@ -17,7 +17,7 @@ import kotlinx.coroutines.*
 import java.io.File
 
 @Composable
-internal fun XmlPreviewPanel(source: String, file: File?, workspace: File, onClose: () -> Unit) {
+internal fun XmlPreviewPanel(source: String, file: File?, workspace: File, modifier: Modifier = Modifier, onClose: () -> Unit) {
     val context = LocalContext.current
     var build by remember { mutableStateOf<XmlPreviewEngine.Build?>(null) }
     var rendered by remember { mutableStateOf<XmlPreviewEngine.Rendered?>(null) }
@@ -132,8 +132,15 @@ internal fun XmlPreviewPanel(source: String, file: File?, workspace: File, onClo
         catch (e: LinkageError) { error = e.message ?: e.javaClass.simpleName }
         finally { candidate?.close(); busy = false }
     }
-    AlertDialog(onDismissRequest = onClose, title = { Text("XML live preview") }, text = {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    var showSettings by remember { mutableStateOf(false) }
+    Surface(modifier = modifier, tonalElevation = 2.dp) {
+        Column(Modifier.fillMaxSize().padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("XML live preview", style = MaterialTheme.typography.titleSmall)
+                TextButton(onClick = { showSettings = !showSettings }) { Text("Settings") }
+                TextButton(onClick = onClose) { Text("Close") }
+            }
+            if (showSettings) Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())) {
             Text("Imported libraries", style = MaterialTheme.typography.titleSmall)
             Text("Only import trusted libraries: preview executes their code.")
             TextButton(onClick = { picker.launch(arrayOf("*/*")) }, enabled = !importing && !busy) { Text("Import AAR / JAR") }
@@ -154,10 +161,11 @@ internal fun XmlPreviewPanel(source: String, file: File?, workspace: File, onClo
             Text("Automatic theme uses the merged Android manifest.", style = MaterialTheme.typography.bodySmall)
             OutlinedTextField(theme, { theme = it }, label = { Text("Theme override (blank = automatic)") }, singleLine = true)
             Row { Checkbox(offline, { offline = it }); Text("Offline cache") }
+            }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error, maxLines = 4) }
             val view = rendered?.view
-            AndroidView(factory = { FrameLayout(it) }, modifier = Modifier.fillMaxWidth().height(320.dp), update = { frame ->
+            AndroidView(factory = { FrameLayout(it) }, modifier = Modifier.fillMaxWidth().weight(1f), update = { frame ->
                 if (frame.childCount != 1 || frame.getChildAt(0) !== view) {
                     frame.removeAllViews()
                     if (view != null) {
@@ -167,5 +175,5 @@ internal fun XmlPreviewPanel(source: String, file: File?, workspace: File, onClo
                 }
             })
         }
-    }, confirmButton = { TextButton(onClick = onClose) { Text("Close") } })
+    }
 }
