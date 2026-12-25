@@ -24,7 +24,8 @@ class ResourceApkBuilder(
         val includeKotlinStdlib: Boolean = false,
         val projectModules: List<PreviewProjectDiscovery.Project> = emptyList(),
         val resourceOverlays: List<File> = emptyList(),
-        val assetOverlays: List<File> = emptyList()
+        val assetOverlays: List<File> = emptyList(),
+        val manifestOverlays: List<File> = emptyList()
     )
 
     data class Result(
@@ -71,8 +72,12 @@ class ResourceApkBuilder(
                     compiler.compile(res, File(directory, "module-$index.zip"), directory)
                 else null
             }
+            var primaryManifest = request.manifest
+            request.manifestOverlays.forEachIndexed { index, overlay ->
+                primaryManifest = manifestMerger.merge(overlay, listOf(primaryManifest), File(directory, "variant-manifest-$index.xml"), request.manifestPlaceholders, request.minSdk, request.targetSdk)
+            }
             val mergedManifest = manifestMerger.merge(
-                request.manifest, moduleManifests.reversed() + libraries.manifests, File(directory, "AndroidManifest.xml"),
+                primaryManifest, moduleManifests.reversed() + libraries.manifests, File(directory, "AndroidManifest.xml"),
                 request.manifestPlaceholders, request.minSdk, request.targetSdk
             )
             val application = compiler.compile(
