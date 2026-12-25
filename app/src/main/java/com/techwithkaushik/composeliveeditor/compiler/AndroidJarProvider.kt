@@ -5,10 +5,23 @@ import java.io.IOException
 import java.security.MessageDigest
 import java.util.zip.ZipFile
 
-class AndroidJarProvider(private val sdkDirectory: File) {
+class AndroidJarProvider(private val sdkDirectory: File, private val assets: android.content.res.AssetManager? = null) {
+    @Synchronized
     fun requirePlatform(api: Int): File {
         require(api >= 26)
         val jar = File(sdkDirectory, "platforms/android-$api/android.jar")
+        if (runCatching { validate(jar) }.isFailure && assets != null) {
+            val prefix = "preview-sdk/android-$api"
+            val checksum = assets.open("$prefix/android.jar.sha256").bufferedReader().use { it.readText().trim() }
+            check(sdkDirectory.isDirectory || sdkDirectory.mkdirs())
+            val temp = File.createTempFile("bundled-platform-", ".jar", sdkDirectory)
+            try {
+                assets.open("$prefix/android.jar").use { input ->
+                    temp.outputStream().use { output -> input.copyTo(output) }
+                }
+                return install(api, temp, checksum)
+            } finally { temp.delete() }
+        }
         validate(jar)
         return jar
     }
