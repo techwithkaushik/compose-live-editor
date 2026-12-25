@@ -254,7 +254,8 @@ private fun ComposeEditorApp() {
         }
     }
 
-    val diagnostics = remember(source) { ComposeEditorLanguageTools.analyze(source) }
+    val xmlMode = activeFile?.extension.equals("xml", ignoreCase = true)
+    val diagnostics = remember(source, xmlMode) { if (xmlMode) emptyList() else ComposeEditorLanguageTools.analyze(source) }
     BackHandler(enabled = showFileManager || showPreview) {
         if (showFileManager) showFileManager = false else showPreview = false
     }
@@ -324,10 +325,11 @@ private fun ComposeEditorApp() {
             Column(Modifier.fillMaxSize()) {
                 SoraCodeEditor(
                     source = source,
+                    xmlMode = xmlMode,
                     onSourceChange = { updated ->
                         source = updated
                         isDirty = true
-                        if (showPreview) previewResult = ComposeSourceEngine.parse(updated, selectedPreviewName)
+                        if (showPreview && !xmlMode) previewResult = ComposeSourceEngine.parse(updated, selectedPreviewName)
                     },
                     diagnostics = diagnostics,
                     darkTheme = darkTheme,
@@ -339,7 +341,13 @@ private fun ComposeEditorApp() {
                     modifier = Modifier.fillMaxSize(),
                 )
             }
-            if (showPreview) FloatingPreviewWindow(
+            if (showPreview && xmlMode) androidx.compose.material3.AlertDialog(
+                onDismissRequest = { showPreview = false },
+                title = { Text("XML preview") },
+                text = { Text("XML editing is enabled. Native preview workspace integration is not yet available.") },
+                confirmButton = { androidx.compose.material3.TextButton(onClick = { showPreview = false }) { Text("Close") } }
+            )
+            if (showPreview && !xmlMode) FloatingPreviewWindow(
                 result = previewResult,
                 onClose = { showPreview = false },
                 onSelectPreview = { name ->
