@@ -58,15 +58,24 @@ object XmlResourceRename {
                 }
             }
             if (type == "attr") {
-                // Namespace aliases and styleable-generated fields need semantic resolution.
-                val ambiguous = Regex("""(?:\b[A-Za-z_][\w.-]*:|\?)"""+Regex.escape(old)+"""(?=\s*=|["'\s<])""")
-                val styleItem = Regex("""<item\b[^<>]*\bname\s*=\s*["']"""+Regex.escape(old)+"""["']""")
-                require(!ambiguous.containsMatchIn(before) && !styleItem.containsMatchIn(before)) {
-                    "Custom namespace or style item references require manual review: "+file.name
-                }
-                require(!Regex("""<declare-styleable\b""").containsMatchIn(before) ||
-                    !Regex("""<attr\b[^<>]*\bname\s*=\s*["']"""+Regex.escape(old)+"""["']""").containsMatchIn(before)) {
-                    "Styleable attribute declarations require manual review: "+file.name
+                val shorthand = Regex("""\?"""+Regex.escape(old)+"""(?=["'\s<])""")
+                require(!shorthand.containsMatchIn(before)) { "Shorthand theme references require manual review: "+file.name }
+                after = XmlAttributeRename.rewrite(after, old, newName)
+                if (file.parentFile?.name?.substringBefore('-') == "values" && file.parentFile?.parentFile?.name == "res") {
+                    val item = Regex("""(<item\b[^<>]*?\bname\s*=\s*["'])"""+Regex.escape(old)+"""(["'])""")
+                    val collision = Regex("""<item\b[^<>]*\bname\s*=\s*["']"""+Regex.escape(newName)+"""["']""")
+                    require(!item.containsMatchIn(after) || !collision.containsMatchIn(after)) { "Style item collision: "+file.name }
+                    after = item.replace(after) { match ->
+                        val prefix = after.substring(0, match.range.first)
+                        if (prefix.lastIndexOf("<!--") > prefix.lastIndexOf("-->") ||
+                            prefix.lastIndexOf("<![CDATA[") > prefix.lastIndexOf("]]>")) match.value
+                        else {
+                            require(prefix.lastIndexOf("<style ") > prefix.lastIndexOf("</style>")) {
+                                "Non-style item requires manual review: "+file.name
+                            }
+                            match.groupValues[1]+newName+match.groupValues[2]
+                        }
+                    }
                 }
             }
             if (type != "id" && file.parentFile?.name?.substringBefore('-') == "values" && file.parentFile?.parentFile?.name == "res") {
