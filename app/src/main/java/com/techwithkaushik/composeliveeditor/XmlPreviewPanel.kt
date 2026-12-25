@@ -61,7 +61,7 @@ internal fun XmlPreviewPanel(source: String, file: File?, workspace: File, onClo
                 val staging = java.nio.file.Files.createTempDirectory(root.toPath(), "input-").toFile()
                 try {
                     val res = File(staging, "res").apply { mkdirs() }
-                    val project = PreviewProjectDiscovery().discover(file, workspace)
+                    val project = PreviewProjectDiscovery().discover(file, workspace, selectedType, selectedFlavors)
                     val modules = linkedMapOf<File, PreviewProjectDiscovery.Project>()
                     fun collect(module: PreviewProjectDiscovery.Project) {
                         module.modules.forEach(::collect)
@@ -96,7 +96,8 @@ internal fun XmlPreviewPanel(source: String, file: File?, workspace: File, onClo
                     val libs = File(workspace, "libs").listFiles().orEmpty().filter { it.isFile && it.extension in setOf("aar", "jar") }
                     candidate = engine.build(XmlPreviewEngine.Request(ResourceApkBuilder.Request(
                         resourceDirectory = res, manifest = manifest, mavenDependencies = (roots + project?.dependencies.orEmpty() + moduleList.flatMap { it.dependencies }).distinctBy { it.coordinate.group to it.coordinate.artifact },
-                        localLibraries = (libs + project?.libraries.orEmpty() + moduleList.flatMap { it.libraries }).distinct(), assets = project?.assets, offline = offline, projectModules = moduleList, resourceOverlays = PreviewSourceSets.resources(variantSets) + edited, assetOverlays = PreviewSourceSets.assets(variantSets)
+                        localLibraries = (libs + project?.libraries.orEmpty() + moduleList.flatMap { it.libraries }).distinct(), assets = project?.assets, offline = offline, projectModules = moduleList, resourceOverlays = PreviewSourceSets.resources(variantSets) + edited, assetOverlays = PreviewSourceSets.assets(variantSets), manifestOverlays = variantSets.map { File(it, "AndroidManifest.xml") }.filter { it.isFile },
+                        compileSdk = project?.compileSdk ?: 36, minSdk = project?.minSdk ?: 26, targetSdk = project?.targetSdk ?: 36
                     ), sourceDirectories = (PreviewSourceSets.sources(sets) + moduleList.flatMap { it.sources }).distinct()), root)
                 } finally { staging.deleteRecursively() }
             }
