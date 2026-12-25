@@ -36,11 +36,16 @@ class PreviewProjectDiscovery {
                         val (_, group, artifact, version) = match.groupValues
                         MavenDependencyResolver.Dependency(MavenArtifactCache.Coordinate(group, artifact, version))
                     }.distinct().toList()
+                val catalog = generateSequence(module.canonicalFile) { it.parentFile }
+                    .takeWhile { it.toPath().startsWith(boundary.toPath()) }
+                    .map { File(it, "gradle/libs.versions.toml") }
+                    .firstOrNull { it.isFile }
+                val catalogDependencies = catalog?.let { PreviewVersionCatalog(it).dependencies(script) }.orEmpty()
                 return Project(main, manifest, pkg,
                     listOf(File(main, "java"), File(main, "kotlin")).filter { it.isDirectory },
                     File(main, "assets").takeIf { it.isDirectory },
                     File(module, "libs").listFiles().orEmpty().filter { it.isFile && it.extension in setOf("aar", "jar") },
-                    coordinates)
+                    (coordinates + catalogDependencies).distinct())
             }
             current = main.parentFile
         }
