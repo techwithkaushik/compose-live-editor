@@ -246,15 +246,15 @@ private fun ComposeEditorApp() {
         }
     }
 
-    LaunchedEffect(source, selectedPreviewName, showPreview) {
-        previewResult = if (showPreview) {
+    val xmlMode = activeFile?.extension.equals("xml", ignoreCase = true)
+    LaunchedEffect(source, selectedPreviewName, showPreview, xmlMode) {
+        previewResult = if (showPreview && !xmlMode) {
             ComposeSourceEngine.parse(source, selectedPreviewName)
         } else {
             null
         }
     }
 
-    val xmlMode = activeFile?.extension.equals("xml", ignoreCase = true)
     val diagnostics = remember(source, xmlMode) { if (xmlMode) emptyList() else ComposeEditorLanguageTools.analyze(source) }
     BackHandler(enabled = showFileManager || showPreview) {
         if (showFileManager) showFileManager = false else showPreview = false
@@ -306,7 +306,7 @@ private fun ComposeEditorApp() {
                         }
                         IconButton(
                             onClick = {
-                                previewResult = ComposeSourceEngine.parse(source, selectedPreviewName)
+                                if (!xmlMode) previewResult = ComposeSourceEngine.parse(source, selectedPreviewName)
                                 showPreview = !showPreview
                             },
                             modifier = Modifier.padding(end = 4.dp),
@@ -338,10 +338,13 @@ private fun ComposeEditorApp() {
                         canUndo = undoAvailable
                         canRedo = redoAvailable
                     },
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxWidth().weight(1f),
                 )
+                if (showPreview && xmlMode) {
+                    HorizontalDivider()
+                    XmlPreviewPanel(source, activeFile, workspaceDirectory, Modifier.fillMaxWidth().weight(1f)) { showPreview = false }
+                }
             }
-            if (showPreview && xmlMode) XmlPreviewPanel(source, activeFile, workspaceDirectory) { showPreview = false }
             if (showPreview && !xmlMode) FloatingPreviewWindow(
                 result = previewResult,
                 onClose = { showPreview = false },
