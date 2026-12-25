@@ -119,8 +119,9 @@ fun SoraCodeEditor(
                         val old = previousXmlSource
                         val offset = latest.indices.firstOrNull { it >= old.length || latest[it] != old[it] } ?: latest.length
                         if (latest.length == old.length + 1 && offset < latest.length &&
-                            latest.removeRange(offset, offset + 1) == old && latest[offset] == '>') {
-                            XmlEditingAssist.closeTag(latest, offset + 1)?.let { edit ->
+                            latest.removeRange(offset, offset + 1) == old && latest[offset] in charArrayOf('>', '\n')) {
+                            val planned = if (latest[offset] == '>') XmlEditingAssist.closeTag(latest, offset + 1) else XmlEditingAssist.newline(latest, offset + 1)
+                            planned?.let { edit ->
                                 assistingXml = true
                                 try {
                                     val position = text.indexer.getCharPosition(edit.offset)
