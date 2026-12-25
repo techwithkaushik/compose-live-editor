@@ -255,6 +255,15 @@ private fun ComposeEditorApp() {
         }
     }
 
+    var xmlKeywords by remember { mutableStateOf(emptyArray<String>()) }
+    LaunchedEffect(xmlMode, activeFile, workspaceDirectory, source) {
+        if (xmlMode) {
+            delay(600)
+            xmlKeywords = withContext(Dispatchers.IO) {
+                com.techwithkaushik.composeliveeditor.editor.XmlCompletionCatalog.keywords(workspaceDirectory)
+            }
+        }
+    }
     val diagnostics = remember(source, xmlMode) { if (xmlMode) emptyList() else ComposeEditorLanguageTools.analyze(source) }
     BackHandler(enabled = showFileManager || showPreview) {
         if (showFileManager) showFileManager = false else showPreview = false
@@ -327,6 +336,7 @@ private fun ComposeEditorApp() {
                 SoraCodeEditor(
                     source = source,
                     xmlMode = xmlMode,
+                    xmlKeywords = xmlKeywords,
                     onSourceChange = { updated ->
                         source = updated
                         isDirty = true
