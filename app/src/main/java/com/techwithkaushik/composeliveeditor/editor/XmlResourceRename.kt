@@ -14,7 +14,20 @@ object XmlResourceRename {
         val old = selected.groupValues[2]
         require(if (type == "style") newName.split('.').all { Regex("[A-Za-z_][A-Za-z0-9_]*").matches(it) } else !newName.contains('.')) { "Invalid resource name" }
         require(old != newName) { "Name is unchanged" }
-        val root = workspace.canonicalFile.toPath()
+        val workspaceRoot = workspace.canonicalFile.toPath()
+        val moduleMain = active?.canonicalFile?.let { file ->
+            generateSequence(file.parentFile) { it.parentFile }
+                .takeWhile { it.toPath().startsWith(workspaceRoot) }
+                .firstOrNull { File(it, "AndroidManifest.xml").isFile && File(it, "res").isDirectory }
+        }
+        // A module-local rename must not silently leave consumers in another module stale.
+        val moduleRoots = workspace.walkTopDown().maxDepth(12)
+            .onEnter { it.name !in setOf(".git", ".gradle", "build") && it.canonicalFile.toPath().startsWith(workspaceRoot) }
+            .filter { it.isFile && it.name == "AndroidManifest.xml" && it.parentFile.resolve("res").isDirectory }
+            .map { it.parentFile.canonicalFile }.distinct().take(2).toList()
+        require(moduleRoots.size <= 1 || moduleMain != null) { "Select a resource inside an Android module" }
+        require(moduleRoots.size <= 1) { "Cross-module resource ownership requires semantic resolution; rename cancelled" }
+        val root = workspaceRoot
         val changes = mutableListOf<Change>()
         val moves = mutableListOf<Move>()
         val fileTypes = setOf("layout", "drawable", "mipmap", "font", "menu", "anim", "animator", "xml", "raw", "navigation", "color")
