@@ -124,6 +124,7 @@ kotlin {
     jvmToolchain(17)
 }
 dependencies {
+    implementation("com.android.tools:r8:8.13.17")
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.ktx)
