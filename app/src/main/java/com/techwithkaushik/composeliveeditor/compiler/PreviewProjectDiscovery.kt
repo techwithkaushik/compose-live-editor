@@ -31,10 +31,14 @@ class PreviewProjectDiscovery {
                 val namespace = Regex("""\bnamespace\s*(?:=\s*)?["']([^"']+)["']""").find(script)?.groupValues?.get(1)
                 val pkg = namespace ?: manifestPackage
                 require(pkg.matches(Regex("[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*"))) { "Android module namespace is missing or invalid" }
-                val coordinates = Regex("""\b(?:implementation|api|runtimeOnly)\s*\(?\s*["']([A-Za-z0-9_.-]+):([A-Za-z0-9_.-]+):([A-Za-z0-9_.+-]+)["']""")
+                val coordinates = Regex("""\b(?:implementation|api|runtimeOnly)\s*\(?\s*(?:(platform|enforcedPlatform)\s*\(\s*)?["']([A-Za-z0-9_.-]+):([A-Za-z0-9_.-]+)(?::([A-Za-z0-9_.+-]+))?["']""")
                     .findAll(script).map { match ->
-                        val (_, group, artifact, version) = match.groupValues
-                        MavenDependencyResolver.Dependency(MavenArtifactCache.Coordinate(group, artifact, version))
+                        val (_, platform, group, artifact, version) = match.groupValues
+                        require(platform.isEmpty() || version.isNotEmpty()) { "Platform requires a version" }
+                        MavenDependencyResolver.Dependency(
+                            MavenArtifactCache.Coordinate(group, artifact, version.ifEmpty { "PREVIEW_MANAGED_VERSION" }),
+                            type = platform.ifEmpty { null }
+                        )
                     }.distinct().toList()
                 val catalog = generateSequence(module.canonicalFile) { it.parentFile }
                     .takeWhile { it.toPath().startsWith(boundary.toPath()) }
