@@ -274,14 +274,17 @@ private fun ComposeEditorApp() {
         }
     }
     var xmlDiagnostics by remember { mutableStateOf(emptyList<com.techwithkaushik.composeliveeditor.editor.EditorDiagnostic>()) }
-    LaunchedEffect(source, xmlMode, xmlKeywords) {
+    LaunchedEffect(source, xmlMode, xmlKeywords, activeFile) {
         xmlDiagnostics = emptyList()
         if (xmlMode) {
             delay(350)
             xmlDiagnostics = withContext(Dispatchers.Default) {
                 val syntax = com.techwithkaushik.composeliveeditor.editor.XmlDiagnostics.analyze(source)
                 if (syntax.any { it.severity == com.techwithkaushik.composeliveeditor.editor.DiagnosticSeverity.ERROR }) syntax
-                else syntax + com.techwithkaushik.composeliveeditor.editor.XmlResourceDiagnostics.analyze(source, xmlKeywords)
+                else syntax + com.techwithkaushik.composeliveeditor.editor.XmlResourceDiagnostics.analyze(source, xmlKeywords) +
+                    (if (activeFile?.parentFile?.name?.let { it == "layout" || it.startsWith("layout-") } == true)
+                        com.techwithkaushik.composeliveeditor.editor.XmlWidgetDiagnostics.analyze(source, xmlKeywords)
+                    else emptyList())
             }
         }
     }
