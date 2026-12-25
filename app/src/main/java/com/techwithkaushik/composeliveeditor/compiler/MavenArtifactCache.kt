@@ -9,12 +9,15 @@ import java.security.MessageDigest
 /** Blocking artifact transport. Only configure trusted HTTPS repositories. */
 class MavenArtifactCache(
     private val root: File,
-    private val repositories: List<String> = listOf(
+    private val repositories: List<String> = DEFAULT_REPOSITORIES
+) {
+    companion object {
+        val DEFAULT_REPOSITORIES = listOf(
         "https://dl.google.com/dl/android/maven2",
         "https://repo.maven.apache.org/maven2",
         "https://jitpack.io"
-    )
-) {
+        )
+    }
     data class Coordinate(val group: String, val artifact: String, val version: String) {
         init {
             require(group.split('.').all { it.matches(Regex("[A-Za-z0-9_-]+")) })
@@ -34,7 +37,8 @@ class MavenArtifactCache(
         val errors = mutableListOf<String>()
         for (repository in repositories) {
             val base = repository.trimEnd('/')
-            require(URL(base).protocol == "https")
+            val uri = java.net.URI(base)
+            require(uri.scheme == "https" && uri.host != null && uri.userInfo == null && uri.query == null && uri.fragment == null) { "Invalid HTTPS Maven repository: $base" }
             val key = MessageDigest.getInstance("SHA-256").digest(base.toByteArray())
                 .joinToString("") { "%02x".format(it.toInt() and 255) }
             val target = File(File(root, key), path)
