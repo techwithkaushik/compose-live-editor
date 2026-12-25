@@ -1,0 +1,49 @@
+package com.techwithkaushik.composeliveeditor.compiler
+
+import java.io.File
+import javax.xml.parsers.DocumentBuilderFactory
+
+class PreviewProjectDiscovery {
+    data class Project(
+        val main: File,
+        val manifest: File,
+        val packageName: String,
+        val sources: List<File>,
+        val assets: File?,
+        val libraries: List<File>,
+        val dependencies: List<MavenDependencyResolver.Dependency>
+    )
+
+    fun discover(layout: File?, workspace: File): Project? {
+        val boundary = workspace.canonicalFile
+        var current = layout?.canonicalFile?.parentFile
+        while (current != null && current.toPath().startsWith(boundary.toPath())) {
+            val main = current
+            val manifest = File(main, "AndroidManifest.xml")
+            if (manifest.isFile && File(main, "res").isDirectory) {
+                val module = if (main.name == "main" && main.parentFile?.name == "src")
+                    main.parentFile!!.parentFile!! else main
+                val gradle = listOf("build.gradle.kts", "build.gradle").map { File(module, it) }.firstOrNull { it.isFile }
+                val script = gradle?.readText().orEmpty()
+                val factory = DocumentBuilderFactory.newInstance()
+                factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+                val manifestPackage = factory.newDocumentBuilder().parse(manifest).documentElement.getAttribute("package")
+                val namespace = Regex("""\bnamespace\s*(?:=\s*)?["']([^"']+)["']""").find(script)?.groupValues?.get(1)
+                val pkg = namespace ?: manifestPackage
+                require(pkg.matches(Regex("[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*"))) { "Android module namespace is missing or invalid" }
+                val coordinates = Regex("""\b(?:implementation|api|runtimeOnly)\s*\(?\s*["']([A-Za-z0-9_.-]+):([A-Za-z0-9_.-]+):([A-Za-z0-9_.+-]+)["']""")
+                    .findAll(script).map { match ->
+                        val (_, group, artifact, version) = match.groupValues
+                        MavenDependencyResolver.Dependency(MavenArtifactCache.Coordinate(group, artifact, version))
+                    }.distinct().toList()
+                return Project(main, manifest, pkg,
+                    listOf(File(main, "java"), File(main, "kotlin")).filter { it.isDirectory },
+                    File(main, "assets").takeIf { it.isDirectory },
+                    File(module, "libs").listFiles().orEmpty().filter { it.isFile && it.extension in setOf("aar", "jar") },
+                    coordinates)
+            }
+            current = main.parentFile
+        }
+        return null
+    }
+}
