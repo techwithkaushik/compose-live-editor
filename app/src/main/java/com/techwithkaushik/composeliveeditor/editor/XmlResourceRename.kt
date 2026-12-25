@@ -8,7 +8,7 @@ object XmlResourceRename {
     data class Plan(val oldName: String, val newName: String, val changes: List<Change>, val moves: List<Move> = emptyList())
     fun plan(workspace: File, source: String, cursor: Int, active: File?, newName: String): Plan {
         require(Regex("[a-zA-Z_][a-zA-Z0-9_.]*").matches(newName)) { "Invalid resource identifier" }
-        val selected = Regex("""@\+?(id|string|color|dimen|bool|integer|plurals|array|style|layout|drawable|mipmap|font|menu|anim|animator|xml|raw|navigation)/([A-Za-z_][A-Za-z0-9_.]*)""").findAll(source)
+        val selected = Regex("""(?:@\+?|\?)(id|attr|string|color|dimen|bool|integer|plurals|array|style|layout|drawable|mipmap|font|menu|anim|animator|xml|raw|navigation)/([A-Za-z_][A-Za-z0-9_.]*)""").findAll(source)
             .firstOrNull { cursor in it.range.first..(it.range.last+1) } ?: error("Select a supported resource reference")
         val type = selected.groupValues[1]
         val old = selected.groupValues[2]
@@ -32,8 +32,8 @@ object XmlResourceRename {
             }
         }
         var declaration = moves.isNotEmpty()
-        val oldPattern = Regex("""(@\+?${type}/)"""+Regex.escape(old)+"""(?![\w.])""")
-        val newPattern = Regex("""@\+?${type}/"""+Regex.escape(newName)+"""(?![\w.])""")
+        val oldPattern = Regex("""((?:@\+?|\?)${type}/)"""+Regex.escape(old)+"""(?![\w.])""")
+        val newPattern = Regex("""(?:@\+?|\?)${type}/"""+Regex.escape(newName)+"""(?![\w.])""")
         val codeOld = Regex("""\bR\s*\.\s*${type}\s*\.\s*"""+Regex.escape(old.replace('.', '_'))+"""\b""")
         val files = workspace.walkTopDown().maxDepth(16)
             .onEnter { it.name !in setOf(".git", ".gradle", "build") && it.canonicalFile.toPath().startsWith(root) }
@@ -43,6 +43,7 @@ object XmlResourceRename {
             require(file.canonicalFile.toPath().startsWith(root) && file.length() <= 2*1024*1024) { "Unsafe or oversized source file" }
             val before = if (file == active) source else file.readText()
             if (file.extension != "xml") {
+                if (type == "attr") require(!Regex("""\bR\s*\.\s*styleable\s*\.\s*\w+_"""+Regex.escape(old)+"""\b""").containsMatchIn(before)) { "Generated styleable references require manual review: "+file.name }
                 require(!codeOld.containsMatchIn(before)) { "Code references require manual rename: "+file.name }
                 continue
             }
@@ -54,6 +55,18 @@ object XmlResourceRename {
                 else {
                     if (type == "id" && match.value.startsWith("@+")) declaration = true
                     match.groupValues[1]+newName
+                }
+            }
+            if (type == "attr") {
+                // Namespace aliases and styleable-generated fields need semantic resolution.
+                val ambiguous = Regex("""(?:\b[A-Za-z_][\w.-]*:|\?)"""+Regex.escape(old)+"""(?=\s*=|["'\s<])""")
+                val styleItem = Regex("""<item\b[^<>]*\bname\s*=\s*["']"""+Regex.escape(old)+"""["']""")
+                require(!ambiguous.containsMatchIn(before) && !styleItem.containsMatchIn(before)) {
+                    "Custom namespace or style item references require manual review: "+file.name
+                }
+                require(!Regex("""<declare-styleable\b""").containsMatchIn(before) ||
+                    !Regex("""<attr\b[^<>]*\bname\s*=\s*["']"""+Regex.escape(old)+"""["']""").containsMatchIn(before)) {
+                    "Styleable attribute declarations require manual review: "+file.name
                 }
             }
             if (type != "id" && file.parentFile?.name?.substringBefore('-') == "values" && file.parentFile?.parentFile?.name == "res") {
