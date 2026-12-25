@@ -16,15 +16,18 @@ object ResourceCodeRename {
         val localR = imports.any { it.groupValues[1] == "$namespace.R" && it.groupValues[2].isEmpty() }
         val foreignR = imports.any { it.groupValues[1].endsWith(".R") && it.groupValues[1] != "$namespace.R" }
         val pkg = Regex("""(?m)^\s*package\s+([\w.]+)""").find(code)?.groupValues?.get(1)
-        require(!imports.any { it.groupValues[1].contains(".R.") || it.groupValues[2].isNotEmpty() && it.groupValues[1].endsWith(".R") }) {
+        val aliases = imports.filter { it.groupValues[1] == "$namespace.R" && it.groupValues[2].isNotEmpty() }.map { it.groupValues[2] }.toSet()
+        require(!imports.any { it.groupValues[1].contains(".R.") }) {
             "Static or aliased resource imports require manual review"
         }
         require(!Regex("""\b(?:class|object|interface|val|var)\s+R\b""").containsMatchIn(code)) { "Shadowed R symbol requires manual review" }
-        val pattern = Regex("""(?<![\w.])((?:[A-Za-z_]\w*\s*\.\s*)*R)\s*\.\s*"""+Regex.escape(type)+"""\s*\.\s*("""+Regex.escape(oldField)+""")(?!\w)""")
+        val owners = (listOf("R") + aliases).joinToString("|") { Regex.escape(it) }
+        val pattern = Regex("""(?<![\w.])((?:[A-Za-z_]\w*\s*\.\s*)*(?:"""+owners+"""))\s*\.\s*"""+Regex.escape(type)+"""\s*\.\s*("""+Regex.escape(oldField)+""")(?!\w)""")
+        for (alias in aliases) require(!Regex("""\b(?:class|object|interface|val|var)\s+"""+Regex.escape(alias)+"""\b""").containsMatchIn(code)) { "Shadowed resource alias requires manual review" }
         val edits = mutableListOf<IntRange>()
         for (match in pattern.findAll(code)) {
             val owner = match.groupValues[1].replace(Regex("""\s+"""), "")
-            if (owner == "$namespace.R" || owner == "R" && !foreignR && (localR || pkg == namespace)) {
+            if (owner in aliases || owner == "$namespace.R" || owner == "R" && !foreignR && (localR || pkg == namespace)) {
                 require(!spans.any { it.first <= match.range.last && it.last >= match.range.first }) { "Interleaved comments require manual review" }
                 edits.add(match.groups[2]!!.range)
             } else if (owner == "R") error("Unresolved R owner requires manual review")
