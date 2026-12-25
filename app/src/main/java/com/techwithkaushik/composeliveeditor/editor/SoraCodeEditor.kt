@@ -38,6 +38,12 @@ class SoraEditorController {
         if (editor === value) editor = null
     }
 
+    fun cursorOffset(): Int = editor?.cursor?.left ?: 0
+
+    fun goToLine(line: Int) {
+        editor?.let { it.setSelection((line - 1).coerceIn(0, it.text.lineCount - 1), 0) }
+    }
+
     fun undo() {
         editor?.takeIf { it.canUndo() }?.undo()
     }
