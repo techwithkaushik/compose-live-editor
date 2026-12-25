@@ -27,9 +27,16 @@ internal fun XmlPreviewPanel(source: String, file: File?, workspace: File, onClo
     var rendered by remember { mutableStateOf<XmlPreviewEngine.Rendered?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
-    var theme by remember { mutableStateOf("") }
-    var dependencies by remember { mutableStateOf("") }
-    var offline by remember { mutableStateOf(false) }
+    val preferences = remember(context) { context.getSharedPreferences("xml_preview", 0) }
+    val settingsKey = remember(file, workspace) { (file?.absolutePath ?: workspace.absolutePath) }
+    var theme by remember(settingsKey) { mutableStateOf(preferences.getString("$settingsKey:theme", "").orEmpty()) }
+    var dependencies by remember(settingsKey) { mutableStateOf(preferences.getString("$settingsKey:dependencies", "").orEmpty()) }
+    var offline by remember(settingsKey) { mutableStateOf(preferences.getBoolean("$settingsKey:offline", false)) }
+    LaunchedEffect(settingsKey, theme, dependencies, offline) {
+        preferences.edit().putString("$settingsKey:theme", theme)
+            .putString("$settingsKey:dependencies", dependencies)
+            .putBoolean("$settingsKey:offline", offline).apply()
+    }
 
     DisposableEffect(Unit) {
         onDispose { rendered?.close(); build?.close() }
