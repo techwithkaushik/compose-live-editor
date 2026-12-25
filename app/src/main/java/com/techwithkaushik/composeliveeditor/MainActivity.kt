@@ -273,7 +273,17 @@ private fun ComposeEditorApp() {
             }
         }
     }
-    val diagnostics = remember(source, xmlMode) { if (xmlMode) emptyList() else ComposeEditorLanguageTools.analyze(source) }
+    var xmlDiagnostics by remember { mutableStateOf(emptyList<com.techwithkaushik.composeliveeditor.editor.EditorDiagnostic>()) }
+    LaunchedEffect(source, xmlMode) {
+        xmlDiagnostics = emptyList()
+        if (xmlMode) {
+            delay(350)
+            xmlDiagnostics = withContext(Dispatchers.Default) {
+                com.techwithkaushik.composeliveeditor.editor.XmlDiagnostics.analyze(source)
+            }
+        }
+    }
+    val diagnostics = if (xmlMode) xmlDiagnostics else remember(source) { ComposeEditorLanguageTools.analyze(source) }
     BackHandler(enabled = showFileManager || showPreview) {
         if (showFileManager) showFileManager = false else showPreview = false
     }
