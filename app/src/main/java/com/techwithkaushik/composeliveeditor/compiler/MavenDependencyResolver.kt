@@ -25,7 +25,29 @@ class MavenDependencyResolver(private val cache: MavenArtifactCache) {
         val models = mutableMapOf<MavenArtifactCache.Coordinate, Model>()
         val active = mutableSetOf<MavenArtifactCache.Coordinate>()
         val queue = java.util.ArrayDeque<Dependency>()
-        queue.addAll(roots)
+        val constraints = linkedMapOf<String, Managed>()
+        val enforced = linkedMapOf<String, Managed>()
+        roots.filter { it.type in setOf("platform", "enforcedPlatform") }.forEach { root ->
+            val bom = model(root.coordinate, offline, models, active)
+            require(bom.packaging == "pom") { "Platform must be a Maven POM: ${root.coordinate}" }
+            bom.management.forEach { (key, value) ->
+                constraints.putIfAbsent(key, value)
+                if (root.type == "enforcedPlatform") enforced[key] = value
+            }
+        }
+        fun applyPlatform(dependency: Dependency): Dependency {
+            val coordinate = dependency.coordinate
+            val key = "${coordinate.group}:${coordinate.artifact}"
+            val managed = enforced[key] ?: if (coordinate.version == "PREVIEW_MANAGED_VERSION") {
+                constraints[key] ?: throw IOException("No BOM version for $key")
+            } else null
+            return if (managed == null) dependency else dependency.copy(
+                coordinate = coordinate.copy(version = managed.version),
+                type = dependency.type ?: managed.type,
+                exclusions = dependency.exclusions + managed.exclusions
+            )
+        }
+        queue.addAll(roots.filterNot { it.type in setOf("platform", "enforcedPlatform") }.map(::applyPlatform))
         val selected = mutableMapOf<String, MavenArtifactCache.Coordinate>()
         val visited = mutableSetOf<Pair<MavenArtifactCache.Coordinate, Set<String>>>()
         val artifacts = linkedMapOf<String, Artifact>()
@@ -52,7 +74,7 @@ class MavenDependencyResolver(private val cache: MavenArtifactCache) {
                     val parts = exclusion.split(':')
                     parts.size == 2 && (parts[0] == "*" || parts[0] == cc.group) &&
                         (parts[1] == "*" || parts[1] == cc.artifact)
-                }) queue.add(child.copy(exclusions = dependency.exclusions + child.exclusions))
+                }) queue.add(applyPlatform(child.copy(exclusions = dependency.exclusions + child.exclusions)))
             }
         }
         return artifacts.values.toList()
