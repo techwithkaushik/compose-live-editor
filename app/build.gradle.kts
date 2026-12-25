@@ -106,6 +106,12 @@ android {
             dependsOn("validateReleaseSigning")
         }
     }
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+            keepDebugSymbols += "**/libaapt2.so"
+        }
+    }
     buildFeatures {
         compose = true
     }
