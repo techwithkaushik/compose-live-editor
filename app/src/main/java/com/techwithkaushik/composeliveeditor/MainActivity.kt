@@ -324,7 +324,7 @@ private fun ComposeEditorApp() {
                 if (plan == null) {
                     androidx.compose.material3.OutlinedTextField(value = renameName,
                         onValueChange = { renameName = it; renameError = "" },
-                        enabled = !renameBusy, label = { Text("New ID") }, singleLine = true)
+                        enabled = !renameBusy, label = { Text("New resource name") }, singleLine = true)
                 } else {
                     Text(plan.oldName + " → " + plan.newName)
                     Column(Modifier.height(240.dp).verticalScroll(rememberScrollState())) {
@@ -386,7 +386,7 @@ private fun ComposeEditorApp() {
     )
     if (renameOpen) androidx.compose.material3.AlertDialog(
         onDismissRequest = { if (!renameBusy) renameOpen = false },
-        title = { Text("Rename resource ID") },
+        title = { Text("Rename resource") },
         text = {
             Column {
                 androidx.compose.material3.OutlinedTextField(
@@ -600,7 +600,7 @@ private fun ComposeEditorApp() {
                             renameError = ""
                             renamePlan = null
                             renameOpen = true
-                        }) { Text("Rename ID") }
+                        }) { Text("Rename resource") }
                         if (xmlMode) androidx.compose.material3.TextButton(onClick = {
                             renameCursor = editorController.cursorOffset()
                             renameName = ""
