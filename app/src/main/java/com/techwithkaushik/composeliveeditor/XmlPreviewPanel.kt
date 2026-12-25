@@ -18,7 +18,7 @@ import java.io.File
 internal fun XmlPreviewPanel(source: String, file: File?, workspace: File, onClose: () -> Unit) {
     val context = LocalContext.current
     val engine = remember(context) {
-        val platforms = AndroidJarProvider(File(context.filesDir, "sdk"))
+        val platforms = AndroidJarProvider(File(context.filesDir, "sdk"), context.assets)
         val compiler = Aapt2Compiler(NativeToolRunner(context))
         val resolver = MavenDependencyResolver(MavenArtifactCache(File(context.filesDir, "maven")))
         XmlPreviewEngine(ResourceApkBuilder(DependencyManager(resolver, compiler), compiler, platforms), platforms)
