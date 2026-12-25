@@ -61,6 +61,7 @@ fun SoraCodeEditor(
     onHistoryChanged: (canUndo: Boolean, canRedo: Boolean) -> Unit,
     modifier: Modifier = Modifier,
     xmlMode: Boolean = false,
+    xmlKeywords: Array<String> = emptyArray(),
 ) {
     val currentOnSourceChange = rememberUpdatedState(onSourceChange)
     val currentDiagnostics = rememberUpdatedState(diagnostics)
@@ -85,7 +86,7 @@ fun SoraCodeEditor(
                 val kotlinLanguage = TextMateLanguage.create(if (xmlMode) "text.xml" else "source.kotlin", true).apply {
                     // TextMate contributes document identifiers; this catalog adds Kotlin
                     // and Compose APIs so completion works before a symbol is imported.
-                    if (!xmlMode) setCompleterKeywords(ComposeEditorLanguageTools.completionKeywords())
+                    setCompleterKeywords(if (xmlMode) xmlKeywords else ComposeEditorLanguageTools.completionKeywords())
                     setAutoCompleteEnabled(true)
                 }
                 setEditorLanguage(kotlinLanguage)
@@ -122,6 +123,7 @@ fun SoraCodeEditor(
             ) {
                 editor.colorScheme = KotlinTextMateSupport.colorScheme(currentDarkTheme.value)
             }
+            if (xmlMode) (editor.editorLanguage as? TextMateLanguage)?.setCompleterKeywords(xmlKeywords)
             editor.setDiagnostics(buildDiagnostics(editor, currentDiagnostics.value))
         },
         onRelease = { editor ->
