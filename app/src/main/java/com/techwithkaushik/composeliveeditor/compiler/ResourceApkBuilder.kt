@@ -7,7 +7,8 @@ class ResourceApkBuilder(
     private val dependencies: DependencyManager,
     private val compiler: Aapt2Compiler,
     private val platforms: AndroidJarProvider,
-    private val assetMerger: AssetMerger = AssetMerger()
+    private val assetMerger: AssetMerger = AssetMerger(),
+    private val manifestMerger: PreviewManifestMerger = PreviewManifestMerger()
 ) {
     data class Request(
         val resourceDirectory: File,
@@ -18,7 +19,8 @@ class ResourceApkBuilder(
         val compileSdk: Int = 36,
         val minSdk: Int = 26,
         val targetSdk: Int = 36,
-        val offline: Boolean = false
+        val offline: Boolean = false,
+        val manifestPlaceholders: Map<String, String> = emptyMap()
     )
 
     data class Result(
@@ -30,7 +32,6 @@ class ResourceApkBuilder(
         val nativeLibraries: List<File>
     )
 
-    /** The supplied manifest must already contain any required library declarations. */
     fun build(request: Request, workspace: File): Result {
         require(workspace.isDirectory)
         require(request.resourceDirectory.isDirectory)
@@ -42,6 +43,10 @@ class ResourceApkBuilder(
             val libraries = dependencies.prepare(
                 request.mavenDependencies, request.localLibraries, directory, request.offline
             )
+            val mergedManifest = manifestMerger.merge(
+                request.manifest, libraries.manifests, File(directory, "AndroidManifest.xml"),
+                request.manifestPlaceholders, request.minSdk, request.targetSdk
+            )
             val application = compiler.compile(
                 request.resourceDirectory, File(directory, "application.zip"), directory
             )
@@ -52,7 +57,7 @@ class ResourceApkBuilder(
             val apk = compiler.link(
                 Aapt2Compiler.LinkRequest(
                     androidJar = platform,
-                    manifest = request.manifest,
+                    manifest = mergedManifest,
                     compiledResources = libraries.compiledResources + application,
                     outputApk = File(directory, "resources.apk"),
                     generatedSources = sources,
