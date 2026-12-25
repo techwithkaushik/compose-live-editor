@@ -111,7 +111,27 @@ fun SoraCodeEditor(
                     )
                 }
                 subscribeAlways<SelectionChangeEvent> { refreshXmlCompletion() }
+                var assistingXml = false
+                var previousXmlSource = source
                 subscribeAlways<ContentChangeEvent> {
+                    if (xmlMode && !assistingXml && !controller.suppressContentChanges) {
+                        val latest = text.toString()
+                        val old = previousXmlSource
+                        val offset = latest.indices.firstOrNull { it >= old.length || latest[it] != old[it] } ?: latest.length
+                        if (latest.length == old.length + 1 && offset < latest.length &&
+                            latest.removeRange(offset, offset + 1) == old && latest[offset] == '>') {
+                            XmlEditingAssist.closeTag(latest, offset + 1)?.let { edit ->
+                                assistingXml = true
+                                try {
+                                    val position = text.indexer.getCharPosition(edit.offset)
+                                    text.insert(position.line, position.column, edit.text)
+                                    val target = text.indexer.getCharPosition(edit.cursor)
+                                    setSelection(target.line, target.column)
+                                } finally { assistingXml = false }
+                            }
+                        }
+                    }
+                    previousXmlSource = text.toString()
                     refreshXmlCompletion()
                     if (!controller.suppressContentChanges) {
                         currentOnSourceChange.value(text.toString())
