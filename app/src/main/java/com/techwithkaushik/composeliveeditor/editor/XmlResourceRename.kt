@@ -26,7 +26,21 @@ object XmlResourceRename {
             .filter { it.isFile && it.name == "AndroidManifest.xml" && it.parentFile.resolve("res").isDirectory }
             .map { it.parentFile.canonicalFile }.distinct().take(2).toList()
         require(moduleRoots.size <= 1 || moduleMain != null) { "Select a resource inside an Android module" }
-        require(moduleRoots.size <= 1) { "Cross-module resource ownership requires semantic resolution; rename cancelled" }
+        val graph = if (moduleRoots.size > 1) ResourceModuleIndex.discover(workspace) else null
+        val affected = graph?.let {
+            require(type in setOf("string","color","dimen","bool","integer","plurals","array","layout","drawable","mipmap","font","menu","anim","animator","xml","raw","navigation")) {
+                "This resource type requires additional cross-module semantic resolution"
+            }
+            val index = ResourceOwnershipIndex.build(it)
+            val consumer = it.owner(requireNotNull(active)) ?: error("Active module is not indexed")
+            val resolver = ResourceVisibility.Resolver(it,index,ResourceVisibility.Mode.NON_TRANSITIVE)
+            val owner = (resolver.xml(consumer.path,type,old) as? ResourceVisibility.Resolution.Owned)?.module
+                ?: error("Resource ownership is unknown or ambiguous")
+            require(index.owners(type,old) == setOf(owner)) { "Resource has multiple module owners" }
+            require(resolver.collisionCandidates(owner,type,newName).isEmpty()) { "Resource rename would introduce a collision" }
+            resolver.affectedConsumers(owner)
+        }
+        fun inScope(file: File): Boolean = graph == null || graph.owner(file)?.path in affected.orEmpty()
         val root = workspaceRoot
         val changes = mutableListOf<Change>()
         val moves = mutableListOf<Move>()
@@ -37,7 +51,7 @@ object XmlResourceRename {
                 .onEnter { it.name !in setOf(".git", ".gradle", "build") && it.canonicalFile.toPath().startsWith(root) }
                 .filter { it.isFile && it.parentFile?.parentFile?.name == "res" && it.parentFile?.name?.substringBefore('-') == type }.take(12001).toList()
             require(candidates.size <= 12000) { "Resource scan limit exceeded" }
-            for (file in candidates) {
+            for (file in candidates.filter(::inScope)) {
                 require(file.canonicalFile.toPath().startsWith(root)) { "Unsafe resource path" }
                 val base = file.name.substringBefore('.')
                 require(base != newName) { "Target resource filename exists: " + file.name }
@@ -72,6 +86,21 @@ object XmlResourceRename {
         for (file in files) {
             require(file.canonicalFile.toPath().startsWith(root) && file.length() <= 2*1024*1024) { "Unsafe or oversized source file" }
             val before = if (file == active) source else file.readText()
+            if (graph != null) {
+                // Until code symbol resolution is integrated, refuse potentially stale code references.
+                if (file.extension != "xml") {
+                    require(!Regex("""\b"""+Regex.escape(old.replace('.', '_'))+"""\b""").containsMatchIn(before)) {
+                        "Potential cross-module code reference requires semantic resolution: "+file.name
+                    }
+                    continue
+                }
+                val qualified = Regex("""[@?][\w.]+:"""+type+"""/"""+Regex.escape(old)+"""(?![\w.])""")
+                require(!qualified.containsMatchIn(before)) { "Qualified resource reference requires semantic resolution: "+file.name }
+                if (!inScope(file)) {
+                    require(!oldPattern.containsMatchIn(before)) { "Reference outside indexed consumer modules: "+file.name }
+                    continue
+                }
+            }
             if (file.extension != "xml") {
                 if (codeOld.containsMatchIn(before) || before.contains(old.replace('.', '_'))) {
                     require(namespaces.size == 1) { "Resource namespace is ambiguous; code references require manual review" }
