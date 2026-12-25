@@ -17,14 +17,23 @@ object ResourceCodeRename {
         val foreignR = imports.any { it.groupValues[1].endsWith(".R") && it.groupValues[1] != "$namespace.R" }
         val pkg = Regex("""(?m)^\s*package\s+([\w.]+)""").find(code)?.groupValues?.get(1)
         val aliases = imports.filter { it.groupValues[1] == "$namespace.R" && it.groupValues[2].isNotEmpty() }.map { it.groupValues[2] }.toSet()
-        require(!imports.any { it.groupValues[1].contains(".R.") }) {
-            "Static or aliased resource imports require manual review"
+        val fieldPath = "$namespace.R.$type.$oldField"
+        val fieldImports = imports.filter { it.groupValues[1] == fieldPath }
+        require(!imports.any { it.groupValues[1].contains(".R.") && it.groupValues[1] != fieldPath && it.groupValues[1].endsWith(".*") }) {
+            "Wildcard resource imports require manual review"
+        }
+        require(fieldImports.all { it.groupValues[2].isNotEmpty() }) {
+            "Unaliased static resource imports require semantic resolution"
         }
         require(!Regex("""\b(?:class|object|interface|val|var)\s+R\b""").containsMatchIn(code)) { "Shadowed R symbol requires manual review" }
         val owners = (listOf("R") + aliases).joinToString("|") { Regex.escape(it) }
         val pattern = Regex("""(?<![\w.])((?:[A-Za-z_]\w*\s*\.\s*)*(?:"""+owners+"""))\s*\.\s*"""+Regex.escape(type)+"""\s*\.\s*("""+Regex.escape(oldField)+""")(?!\w)""")
         for (alias in aliases) require(!Regex("""\b(?:class|object|interface|val|var)\s+"""+Regex.escape(alias)+"""\b""").containsMatchIn(code)) { "Shadowed resource alias requires manual review" }
         val edits = mutableListOf<IntRange>()
+        for (fieldImport in fieldImports) {
+            val path = fieldImport.groups[1]!!.range
+            edits.add((path.last-oldField.length+1)..path.last)
+        }
         for (match in pattern.findAll(code)) {
             val owner = match.groupValues[1].replace(Regex("""\s+"""), "")
             if (owner in aliases || owner == "$namespace.R" || owner == "R" && !foreignR && (localR || pkg == namespace)) {
@@ -33,7 +42,7 @@ object ResourceCodeRename {
             } else if (owner == "R") error("Unresolved R owner requires manual review")
         }
         var result = source
-        for (range in edits.asReversed()) result = result.replaceRange(range, newField)
+        for (range in edits.distinct().sortedByDescending { it.first }) result = result.replaceRange(range, newField)
         return result
     }
 }
