@@ -24,7 +24,8 @@ class XmlPreviewEngine(
 
     class Build internal constructor(
         internal val resources: ResourceApkBuilder.Result,
-        internal val bytecode: PreviewBytecodeBuilder.Result
+        internal val bytecode: PreviewBytecodeBuilder.Result,
+        internal val nativeDirectory: File?
     ) : Closeable {
         val diagnostics get() = bytecode.diagnostics
         internal var closed = false
@@ -56,16 +57,14 @@ class XmlPreviewEngine(
         val platform = platforms.requirePlatform(request.resources.compileSdk)
         val compiled = resources.build(request.resources, workspace)
         try {
-            require(compiled.nativeLibraries.isEmpty()) {
-                "Preview JNI dependencies are not supported yet"
-            }
+            val nativeDirectory = PreviewNativeLibraries().prepare(compiled.nativeLibraries, File(compiled.directory, "jni"))
             val dex = bytecode.build(
                 PreviewBytecodeBuilder.Request(
                     request.sourceDirectories, compiled, platform,
                     request.kotlinLibraries, request.hostClasspath, request.resources.minSdk
                 ), workspace
             )
-            return Build(compiled, dex)
+            return Build(compiled, dex, nativeDirectory)
         } catch (failure: Throwable) {
             compiled.directory.deleteRecursively()
             throw failure
@@ -87,7 +86,7 @@ class XmlPreviewEngine(
         val session = resourceLoader.open(context, build.resources.resourceApk)
         try {
             val loader = PreviewClassLoader(context.classLoader).create(
-                build.bytecode.dexFiles, File(build.bytecode.directory, "optimized")
+                build.bytecode.dexFiles, File(build.bytecode.directory, "optimized"), build.nativeDirectory
             )
             val theme = if (themeName == null) android.R.style.Theme_Material_Light_NoActionBar
                 else session.resources.getIdentifier(themeName, "style", packageName).also {
