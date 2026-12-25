@@ -10,9 +10,19 @@ import java.nio.ByteBuffer
 class PreviewClassLoader(private val parent: ClassLoader) : AndroidPreviewRuntimeBackend {
     override val backendId = "android-preview-classloader"
 
-    fun create(dexFiles: List<File>, optimizedDirectory: File): ClassLoader {
+    fun create(dexFiles: List<File>, optimizedDirectory: File, nativeDirectory: File? = null): ClassLoader {
         if (dexFiles.isEmpty()) return parent
         require(dexFiles.all { it.isFile && it.length() > 0 })
+        if (nativeDirectory != null) {
+            require(nativeDirectory.isDirectory)
+            if (Build.VERSION.SDK_INT >= 29) {
+                val buffers = dexFiles.map { ByteBuffer.wrap(it.readBytes()) }.toTypedArray()
+                return InMemoryDexClassLoader(buffers, nativeDirectory.absolutePath, parent)
+            }
+            check(optimizedDirectory.isDirectory || optimizedDirectory.mkdirs())
+            return DexClassLoader(dexFiles.joinToString(File.pathSeparator) { it.absolutePath },
+                optimizedDirectory.absolutePath, nativeDirectory.absolutePath, parent)
+        }
         if (Build.VERSION.SDK_INT >= 27) {
             val buffers = dexFiles.map { ByteBuffer.wrap(it.readBytes()) }.toTypedArray()
             return InMemoryDexClassLoader(buffers, parent)
