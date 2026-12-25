@@ -97,7 +97,7 @@ fun SoraCodeEditor(
                 setHighlightCurrentLine(true)
                 setHighlightCurrentBlock(true)
                 setTabWidth(4)
-                setDiagnostics(buildDiagnostics(this, currentDiagnostics.value))
+                setDiagnostics(buildDiagnostics(this, currentDiagnostics.value, currentXmlKeywords.value))
                 currentOnHistoryChanged.value(canUndo(), canRedo())
                 fun refreshXmlCompletion() {
                     if (xmlMode) kotlinLanguage.setCompleterKeywords(
@@ -133,7 +133,7 @@ fun SoraCodeEditor(
                 editor.colorScheme = KotlinTextMateSupport.colorScheme(currentDarkTheme.value)
             }
             if (xmlMode) (editor.editorLanguage as? TextMateLanguage)?.setCompleterKeywords(XmlContextCompletion.filter(editor.text.toString(), editor.cursor.left, xmlKeywords))
-            editor.setDiagnostics(buildDiagnostics(editor, currentDiagnostics.value))
+            editor.setDiagnostics(buildDiagnostics(editor, currentDiagnostics.value, xmlKeywords))
         },
         onRelease = { editor ->
             controller.detach(editor)
@@ -193,6 +193,7 @@ private object KotlinTextMateSupport {
 private fun buildDiagnostics(
     editor: CodeEditor,
     diagnostics: List<EditorDiagnostic>,
+    xmlKeywords: Array<String> = emptyArray(),
 ): DiagnosticsContainer {
     val content = editor.text
     return DiagnosticsContainer().apply {
@@ -217,7 +218,18 @@ private fun buildDiagnostics(
                     "Import " + qualifiedName.substringAfterLast('.'),
                     fixAction = Runnable { insertImport(editor, qualifiedName) },
                 )
-            }.ifEmpty { null }
+            }
+            val xmlFixes = XmlQuickFixes.suggest(content.toString(), diagnostic, xmlKeywords).map { fix ->
+                Quickfix("Replace with " + fix.replacement, fixAction = Runnable {
+                    val latest = editor.text.toString()
+                    if (fix.end <= latest.length && latest.substring(fix.start, fix.end) == fix.original) {
+                        val start = editor.text.indexer.getCharPosition(fix.start)
+                        val end = editor.text.indexer.getCharPosition(fix.end)
+                        editor.text.replace(start.line, start.column, end.line, end.column, fix.replacement)
+                    }
+                })
+            }
+            val allFixes = (quickfixes + xmlFixes).ifEmpty { null }
 
             DiagnosticRegion(
                 start,
@@ -228,7 +240,7 @@ private fun buildDiagnostics(
                     DiagnosticSeverity.INFO -> DiagnosticRegion.SEVERITY_TYPO
                 },
                 diagnostic.ruleId.hashCode().toLong(),
-                DiagnosticDetail(diagnostic.message, quickfixes = quickfixes),
+                DiagnosticDetail(diagnostic.message, quickfixes = allFixes),
             )
         }
         addDiagnostics(regions)
