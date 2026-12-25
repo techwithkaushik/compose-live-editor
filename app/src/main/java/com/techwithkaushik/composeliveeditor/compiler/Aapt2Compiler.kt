@@ -28,7 +28,8 @@ class Aapt2Compiler(private val runner: NativeToolRunner) {
         val generatedSources: File,
         val minSdk: Int,
         val targetSdk: Int,
-        val extraPackages: List<String> = emptyList()
+        val extraPackages: List<String> = emptyList(),
+        val assets: File? = null
     )
 
     fun link(request: LinkRequest, workDir: File): File {
@@ -53,6 +54,10 @@ class Aapt2Compiler(private val runner: NativeToolRunner) {
         )
         if (request.extraPackages.isNotEmpty()) {
             args.addAll(listOf("--extra-packages", request.extraPackages.distinct().joinToString(":")))
+        }
+        request.assets?.let {
+            require(it.isDirectory)
+            args.addAll(listOf("-A", it.absolutePath))
         }
         // Dependency archives first, application resources last (highest priority).
         request.compiledResources.forEach { args.addAll(listOf("-R", it.absolutePath)) }
