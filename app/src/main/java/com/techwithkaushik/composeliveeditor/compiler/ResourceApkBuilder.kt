@@ -22,7 +22,9 @@ class ResourceApkBuilder(
         val offline: Boolean = false,
         val manifestPlaceholders: Map<String, String> = emptyMap(),
         val includeKotlinStdlib: Boolean = false,
-        val projectModules: List<PreviewProjectDiscovery.Project> = emptyList()
+        val projectModules: List<PreviewProjectDiscovery.Project> = emptyList(),
+        val resourceOverlays: List<File> = emptyList(),
+        val assetOverlays: List<File> = emptyList()
     )
 
     data class Result(
@@ -76,7 +78,10 @@ class ResourceApkBuilder(
             val application = compiler.compile(
                 request.resourceDirectory, File(directory, "application.zip"), directory
             )
-            val assetInputs = libraries.assets + request.projectModules.mapNotNull { it.assets } + listOfNotNull(request.assets)
+            val overlays = request.resourceOverlays.mapIndexed { index, res ->
+                compiler.compile(res, File(directory, "variant-$index.zip"), directory)
+            }
+            val assetInputs = libraries.assets + request.projectModules.mapNotNull { it.assets } + listOfNotNull(request.assets) + request.assetOverlays
             val assets = if (assetInputs.isEmpty()) null else
                 assetMerger.merge(assetInputs, File(directory, "assets"))
             val sources = File(directory, "generated")
@@ -84,7 +89,7 @@ class ResourceApkBuilder(
                 Aapt2Compiler.LinkRequest(
                     androidJar = platform,
                     manifest = mergedManifest,
-                    compiledResources = libraries.compiledResources + moduleResources + application,
+                    compiledResources = libraries.compiledResources + moduleResources + application + overlays,
                     outputApk = File(directory, "resources.apk"),
                     generatedSources = sources,
                     minSdk = request.minSdk,
