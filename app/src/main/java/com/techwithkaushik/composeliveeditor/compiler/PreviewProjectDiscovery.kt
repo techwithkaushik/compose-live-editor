@@ -12,12 +12,15 @@ class PreviewProjectDiscovery {
         val assets: File?,
         val libraries: List<File>,
         val dependencies: List<MavenDependencyResolver.Dependency>,
-        val modules: List<Project> = emptyList()
+        val modules: List<Project> = emptyList(),
+        val compileSdk: Int = 36,
+        val minSdk: Int = 26,
+        val targetSdk: Int = 36
     )
 
-    fun discover(layout: File?, workspace: File): Project? = discover(layout, workspace, linkedSetOf())
+    fun discover(layout: File?, workspace: File, buildType: String = "debug", flavors: List<String> = emptyList()): Project? = discover(layout, workspace, linkedSetOf(), buildType, flavors)
 
-    private fun discover(layout: File?, workspace: File, active: MutableSet<File>): Project? {
+    private fun discover(layout: File?, workspace: File, active: MutableSet<File>, buildType: String, flavors: List<String>): Project? {
         val boundary = workspace.canonicalFile
         var current = layout?.canonicalFile?.parentFile
         while (current != null && current.toPath().startsWith(boundary.toPath())) {
@@ -29,7 +32,17 @@ class PreviewProjectDiscovery {
                 check(active.add(module.canonicalFile)) { "Circular project dependency: $module" }
                 try {
                 val gradle = listOf("build.gradle.kts", "build.gradle").map { File(module, it) }.firstOrNull { it.isFile }
-                val script = gradle?.readText().orEmpty()
+                val rawScript = gradle?.readText().orEmpty()
+                val combined = flavors.mapIndexed { i, name -> if (i == 0) name else name.replaceFirstChar { it.uppercaseChar() } }.joinToString("")
+                val prefixes = (flavors + buildType + combined + (combined + buildType.replaceFirstChar { it.uppercaseChar() })).filter { it.isNotEmpty() }.distinct()
+                val variantPattern = Regex("""\b(?:PLACEHOLDER)((?:Implementation|Api|RuntimeOnly))\b""".replace("PLACEHOLDER", prefixes.joinToString("|") { Regex.escape(it) }))
+                val script = variantPattern.replace(rawScript) { it.groupValues[1].replaceFirstChar { ch -> ch.lowercaseChar() } }
+                fun sdk(name: String, fallback: Int): Int =
+                    Regex("""\b""" + name + """(?:Version)?\s*(?:=\s*|\(\s*)?(\d+)\b""")
+                        .find(rawScript)?.groupValues?.get(1)?.toIntOrNull() ?: fallback
+                val compileSdk = sdk("compileSdk", 36)
+                val minSdk = sdk("minSdk", 26)
+                val targetSdk = sdk("targetSdk", compileSdk)
                 val factory = DocumentBuilderFactory.newInstance()
                 factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
                 val manifestPackage = factory.newDocumentBuilder().parse(manifest).documentElement.getAttribute("package")
@@ -61,14 +74,14 @@ class PreviewProjectDiscovery {
                         require(target.toPath().startsWith(projectRoot.toPath())) { "Invalid module path" }
                         val sourceSet = File(target, "src/main")
                         require(File(sourceSet, "AndroidManifest.xml").isFile) { "Missing Android library module: $path" }
-                        discover(File(sourceSet, "AndroidManifest.xml"), workspace, active)
+                        discover(File(sourceSet, "AndroidManifest.xml"), workspace, active, buildType, flavors)
                             ?: error("Unsupported Android module: $path")
                     }.distinctBy { it.main }.toList()
                 return Project(main, manifest, pkg,
                     listOf(File(main, "java"), File(main, "kotlin")).filter { it.isDirectory },
                     File(main, "assets").takeIf { it.isDirectory },
                     File(module, "libs").listFiles().orEmpty().filter { it.isFile && it.extension in setOf("aar", "jar") },
-                    (coordinates + catalogDependencies).distinct(), modules)
+                    (coordinates + catalogDependencies).distinct(), modules, compileSdk, minSdk, targetSdk)
                 } finally { active.remove(module.canonicalFile) }
             }
             current = main.parentFile
