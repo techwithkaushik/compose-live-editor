@@ -41,21 +41,21 @@ class PreviewVersionCatalog(file: File) {
                 field(value, "name") ?: error("Missing name for $alias")
             ).joinToString(":")
             val version = field(value, "version") ?: field(value, "version.ref")?.let { versions[it] }
-            require(!version.isNullOrBlank()) { "No fixed version for catalog library $alias" }
-            "$module:$version"
+            "$module:${version ?: "PREVIEW_MANAGED_VERSION"}"
         }
         val parts = coordinate.split(':')
-        require(parts.size == 3) { "Invalid catalog coordinate: $coordinate" }
-        return MavenDependencyResolver.Dependency(MavenArtifactCache.Coordinate(parts[0], parts[1], parts[2]))
+        require(parts.size in 2..3) { "Invalid catalog coordinate: $coordinate" }
+        return MavenDependencyResolver.Dependency(MavenArtifactCache.Coordinate(parts[0], parts[1], parts.getOrElse(2) { "PREVIEW_MANAGED_VERSION" }))
     }
 
     fun dependencies(script: String): List<MavenDependencyResolver.Dependency> =
-        Regex("""\b(?:implementation|api|runtimeOnly)\s*\(?\s*libs\.([A-Za-z0-9_.]+)""")
+        Regex("""\b(?:implementation|api|runtimeOnly)\s*\(?\s*(?:(platform|enforcedPlatform)\s*\(\s*)?libs\.([A-Za-z0-9_.]+)""")
             .findAll(script).flatMap { match ->
-                val alias = match.groupValues[1]
+                val platform = match.groupValues[1].ifEmpty { null }
+                val alias = match.groupValues[2]
                 if (alias.startsWith("bundles.")) {
                     val bundle = bundles[alias.removePrefix("bundles.")] ?: error("Unknown catalog bundle: $alias")
                     Regex("""["']([^"']+)["']""").findAll(bundle).map { resolve(it.groupValues[1]) }
-                } else sequenceOf(resolve(alias))
+                } else sequenceOf(resolve(alias).let { if (platform == null) it else it.copy(type = platform) })
             }.distinct().toList()
 }
