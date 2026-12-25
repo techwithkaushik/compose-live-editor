@@ -341,12 +341,7 @@ private fun ComposeEditorApp() {
                     modifier = Modifier.fillMaxSize(),
                 )
             }
-            if (showPreview && xmlMode) androidx.compose.material3.AlertDialog(
-                onDismissRequest = { showPreview = false },
-                title = { Text("XML preview") },
-                text = { Text("XML editing is enabled. Native preview workspace integration is not yet available.") },
-                confirmButton = { androidx.compose.material3.TextButton(onClick = { showPreview = false }) { Text("Close") } }
-            )
+            if (showPreview && xmlMode) XmlPreviewPanel(source, activeFile, workspaceDirectory) { showPreview = false }
             if (showPreview && !xmlMode) FloatingPreviewWindow(
                 result = previewResult,
                 onClose = { showPreview = false },
