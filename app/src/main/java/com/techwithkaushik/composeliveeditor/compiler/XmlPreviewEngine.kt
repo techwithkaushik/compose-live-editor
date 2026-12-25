@@ -55,7 +55,14 @@ class XmlPreviewEngine(
     fun build(request: Request, workspace: File): Build {
         check(Looper.myLooper() != Looper.getMainLooper()) { "Build requires a worker thread" }
         val platform = platforms.requirePlatform(request.resources.compileSdk)
-        val compiled = resources.build(request.resources, workspace)
+        val hasKotlin = request.sourceDirectories.any { root ->
+            root.walkTopDown().any { it.isFile && it.extension == "kt" }
+        }
+        val resourceRequest = request.resources.copy(
+            includeKotlinStdlib = request.resources.includeKotlinStdlib ||
+                (hasKotlin && request.kotlinLibraries.isEmpty())
+        )
+        val compiled = resources.build(resourceRequest, workspace)
         try {
             val nativeDirectory = PreviewNativeLibraries().prepare(compiled.nativeLibraries, File(compiled.directory, "jni"))
             val dex = bytecode.build(
