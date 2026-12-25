@@ -119,7 +119,8 @@ internal fun XmlPreviewPanel(source: String, file: File?, workspace: File, onClo
             OutlinedTextField(repositories, { repositories = it }, label = { Text("Additional trusted HTTPS Maven repositories") })
             OutlinedTextField(buildType, { buildType = it }, label = { Text("Build type") }, singleLine = true)
             OutlinedTextField(flavors, { flavors = it }, label = { Text("Flavors (dimension order, comma separated)") })
-            OutlinedTextField(theme, { theme = it }, label = { Text("Theme resource name (optional)") }, singleLine = true)
+            Text("Automatic theme uses the merged Android manifest.", style = MaterialTheme.typography.bodySmall)
+            OutlinedTextField(theme, { theme = it }, label = { Text("Theme override (blank = automatic)") }, singleLine = true)
             Row { Checkbox(offline, { offline = it }); Text("Offline cache") }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
