@@ -45,14 +45,33 @@ object XmlResourceRename {
             val declared = script?.readText()?.let { Regex("""\bnamespace\s*(?:=\s*)?["']([\w.]+)["']""").find(it)?.groupValues?.get(1) }
             declared ?: Regex("""<manifest\b[^<>]*\bpackage\s*=\s*["']([\w.]+)["']""").find(manifest.readText())?.groupValues?.get(1)
         }.distinct()
+        val styleableOwners = if (type == "attr") files.filter {
+            it.extension == "xml" && it.parentFile?.name?.substringBefore('-') == "values" &&
+                it.parentFile?.parentFile?.name == "res"
+        }.flatMap { file ->
+            val xml = (if (file == active) source else file.readText())
+                .replace(Regex("""<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?]]>"""), "")
+            Regex("""<declare-styleable\b[^<>]*\bname\s*=\s*["']([\w.]+)["'][^<>]*>([\s\S]*?)</declare-styleable\s*>""")
+                .findAll(xml).filter { block ->
+                    Regex("""<attr\b[^<>]*\bname\s*=\s*["']"""+Regex.escape(old)+"""["']""").containsMatchIn(block.groupValues[2])
+                }.map { it.groupValues[1].replace('.', '_') }.toList()
+        }.distinct() else emptyList()
         for (file in files) {
             require(file.canonicalFile.toPath().startsWith(root) && file.length() <= 2*1024*1024) { "Unsafe or oversized source file" }
             val before = if (file == active) source else file.readText()
             if (file.extension != "xml") {
-                if (type == "attr") require(!Regex("""\bR\s*\.\s*styleable\s*\.\s*\w+_"""+Regex.escape(old)+"""\b""").containsMatchIn(before)) { "Generated styleable references require manual review: "+file.name }
                 if (codeOld.containsMatchIn(before) || before.contains(old.replace('.', '_'))) {
                     require(namespaces.size == 1) { "Resource namespace is ambiguous; code references require manual review" }
-                    val rewritten = ResourceCodeRename.rewrite(before, type, old, newName, namespaces.single())
+                    var rewritten = ResourceCodeRename.rewrite(before, type, old, newName, namespaces.single())
+                    if (type == "attr") {
+                        val known = styleableOwners.map { it+"_"+old }.toSet()
+                        val fields = Regex("""\bR\s*\.\s*styleable\s*\.\s*(\w+_"""+Regex.escape(old)+""")\b""")
+                            .findAll(before).map { it.groupValues[1] }.toSet()
+                        require(fields.all { it in known }) { "Unknown generated styleable field requires manual review: "+file.name }
+                        for (owner in styleableOwners) {
+                            rewritten = ResourceCodeRename.rewrite(rewritten, "styleable", owner+"_"+old, owner+"_"+newName, namespaces.single())
+                        }
+                    }
                     if (rewritten != before) changes.add(Change(file, before, rewritten))
                 }
                 continue
