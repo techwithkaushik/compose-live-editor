@@ -1,0 +1,45 @@
+{
+  "name": "XML",
+  "scopeName": "text.xml",
+  "patterns": [
+    {
+      "name": "comment.block.xml",
+      "begin": "<!--",
+      "end": "-->"
+    },
+    {
+      "name": "string.unquoted.cdata.xml",
+      "begin": "<!\\[CDATA\\[",
+      "end": "\\]\\]>"
+    },
+    {
+      "name": "meta.tag.xml",
+      "begin": "</?|<\\?",
+      "end": "/?>|\\?>",
+      "patterns": [
+        {
+          "name": "string.quoted.double.xml",
+          "begin": "\"",
+          "end": "\""
+        },
+        {
+          "name": "string.quoted.single.xml",
+          "begin": "'",
+          "end": "'"
+        },
+        {
+          "name": "entity.other.attribute-name.xml",
+          "match": "[\\w:.-]+(?=\\s*=)"
+        },
+        {
+          "name": "entity.name.tag.xml",
+          "match": "[\\w:.-]+"
+        }
+      ]
+    },
+    {
+      "name": "constant.character.entity.xml",
+      "match": "&[\\w#]+;"
+    }
+  ]
+}
