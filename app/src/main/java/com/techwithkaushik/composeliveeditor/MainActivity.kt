@@ -395,8 +395,12 @@ private fun ComposeEditorApp() {
                 )
                 if (renameError.isNotEmpty()) Text(renameError, color = MaterialTheme.colorScheme.error)
                 renamePlan?.let { plan ->
-                    Text(plan.oldName + " → " + plan.newName + " (" + plan.changes.size + " files)")
+                    Text(plan.oldName + " → " + plan.newName + " (" + plan.changes.size + " edits, " + plan.moves.size + " moves)")
                     androidx.compose.foundation.lazy.LazyColumn(Modifier.height(240.dp)) {
+                        items(plan.moves.size) { index ->
+                            val move = plan.moves[index]
+                            Text(move.from.relativeTo(workspaceDirectory).path + " → " + move.to.name)
+                        }
                         items(plan.changes.size) { index ->
                             val change = plan.changes[index]
                             Column {
@@ -443,6 +447,9 @@ private fun ComposeEditorApp() {
                                     if (activeFile == origin && source == snapshot && activeChange != null) {
                                         source = activeChange.after
                                         isDirty = false
+                                    }
+                                    if (activeFile == origin && source == (activeChange?.after ?: snapshot)) {
+                                        plan.moves.firstOrNull { it.from == origin }?.let { activeFile = it.to }
                                     }
                                     renameOpen = false
                                     renamePlan = null
