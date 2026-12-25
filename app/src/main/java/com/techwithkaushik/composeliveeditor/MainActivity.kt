@@ -252,6 +252,12 @@ private fun ComposeEditorApp() {
     var renameBusy by remember { mutableStateOf(false) }
     var renamePlan by remember { mutableStateOf<com.techwithkaushik.composeliveeditor.editor.XmlResourceRename.Plan?>(null) }
     var renameCursor by remember { mutableStateOf(0) }
+    var renameOpen by remember { mutableStateOf(false) }
+    var renameName by remember { mutableStateOf("") }
+    var renameCursor by remember { mutableStateOf(0) }
+    var renamePlan by remember { mutableStateOf<com.techwithkaushik.composeliveeditor.editor.XmlResourceRename.Plan?>(null) }
+    var renameBusy by remember { mutableStateOf(false) }
+    var renameError by remember { mutableStateOf("") }
     var referenceResults by remember { mutableStateOf(emptyList<com.techwithkaushik.composeliveeditor.editor.XmlReferenceFinder.Reference>()) }
     var definitionTargets by remember { mutableStateOf(emptyList<com.techwithkaushik.composeliveeditor.editor.XmlDefinitionFinder.Target>()) }
     var pendingLine by remember { mutableStateOf<Int?>(null) }
@@ -375,6 +381,77 @@ private fun ComposeEditorApp() {
                     renameBusy = false
                 }
             }) { Text(if (renamePlan == null) "Preview" else "Apply rename") }
+        },
+        dismissButton = { androidx.compose.material3.TextButton(enabled = !renameBusy, onClick = { renameOpen = false; renamePlan = null }) { Text("Cancel") } }
+    )
+    if (renameOpen) androidx.compose.material3.AlertDialog(
+        onDismissRequest = { if (!renameBusy) renameOpen = false },
+        title = { Text("Rename resource ID") },
+        text = {
+            Column {
+                androidx.compose.material3.OutlinedTextField(
+                    value = renameName, onValueChange = { renameName = it; renamePlan = null; renameError = "" },
+                    enabled = !renameBusy, singleLine = true, label = { Text("New ID") }
+                )
+                if (renameError.isNotEmpty()) Text(renameError, color = MaterialTheme.colorScheme.error)
+                renamePlan?.let { plan ->
+                    Text(plan.oldName + " → " + plan.newName + " (" + plan.changes.size + " files)")
+                    androidx.compose.foundation.lazy.LazyColumn(Modifier.height(240.dp)) {
+                        items(plan.changes.size) { index ->
+                            val change = plan.changes[index]
+                            Column {
+                                Text(change.file.relativeTo(workspaceDirectory).path)
+                                val before = change.before.lines()
+                                val after = change.after.lines()
+                                before.indices.filter { before[it] != after.getOrNull(it) }.take(20).forEach { line ->
+                                    Text("- " + before[line], color = MaterialTheme.colorScheme.error)
+                                    Text("+ " + after.getOrElse(line) { "" })
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(enabled = !renameBusy && renameName.isNotBlank(), onClick = {
+                val snapshot = source
+                val origin = activeFile
+                val plan = renamePlan
+                val name = renameName
+                val cursor = renameCursor
+                renameBusy = true
+                renameError = ""
+                coroutineScope.launch {
+                    try {
+                        if (plan == null) {
+                            val result = withContext(Dispatchers.IO) {
+                                runCatching { com.techwithkaushik.composeliveeditor.editor.XmlResourceRename.plan(workspaceDirectory, snapshot, cursor, origin, name) }
+                            }
+                            if (source == snapshot && activeFile == origin) result.onSuccess { renamePlan = it }
+                                .onFailure { renameError = it.message ?: "Rename planning failed" }
+                        } else {
+                            val activeChange = plan.changes.firstOrNull { it.file == origin }
+                            if (activeChange != null && activeChange.before != snapshot) {
+                                renamePlan = null
+                                renameError = "Source changed; regenerate preview"
+                            } else {
+                                val result = withContext(Dispatchers.IO) {
+                                    runCatching { com.techwithkaushik.composeliveeditor.editor.XmlResourceRename.apply(plan) }
+                                }
+                                result.onSuccess {
+                                    if (activeFile == origin && source == snapshot && activeChange != null) {
+                                        source = activeChange.after
+                                        isDirty = false
+                                    }
+                                    renameOpen = false
+                                    renamePlan = null
+                                }.onFailure { renameError = it.message ?: "Rename failed"; renamePlan = null }
+                            }
+                        }
+                    } finally { renameBusy = false }
+                }
+            }) { Text(if (renameBusy) "Working…" else if (renamePlan == null) "Preview" else "Apply rename") }
         },
         dismissButton = { androidx.compose.material3.TextButton(enabled = !renameBusy, onClick = { renameOpen = false; renamePlan = null }) { Text("Cancel") } }
     )
@@ -517,6 +594,13 @@ private fun ComposeEditorApp() {
                                 }
                             }
                         }) { Text("References") }
+                        if (xmlMode) androidx.compose.material3.TextButton(onClick = {
+                            renameCursor = editorController.cursorOffset()
+                            renameName = ""
+                            renameError = ""
+                            renamePlan = null
+                            renameOpen = true
+                        }) { Text("Rename ID") }
                         if (xmlMode) androidx.compose.material3.TextButton(onClick = {
                             renameCursor = editorController.cursorOffset()
                             renameName = ""
