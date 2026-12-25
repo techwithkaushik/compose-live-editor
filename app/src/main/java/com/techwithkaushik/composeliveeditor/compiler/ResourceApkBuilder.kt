@@ -20,7 +20,8 @@ class ResourceApkBuilder(
         val minSdk: Int = 26,
         val targetSdk: Int = 36,
         val offline: Boolean = false,
-        val manifestPlaceholders: Map<String, String> = emptyMap()
+        val manifestPlaceholders: Map<String, String> = emptyMap(),
+        val includeKotlinStdlib: Boolean = false
     )
 
     data class Result(
@@ -40,8 +41,16 @@ class ResourceApkBuilder(
         val platform = platforms.requirePlatform(request.compileSdk)
         val directory = Files.createTempDirectory(workspace.toPath(), "resource-build-").toFile()
         try {
+            val roots = request.mavenDependencies.toMutableList()
+            if (request.includeKotlinStdlib && roots.none {
+                    it.coordinate.group == "org.jetbrains.kotlin" && it.coordinate.artifact == "kotlin-stdlib"
+                }) {
+                roots.add(MavenDependencyResolver.Dependency(
+                    MavenArtifactCache.Coordinate("org.jetbrains.kotlin", "kotlin-stdlib", "2.2.21")
+                ))
+            }
             val libraries = dependencies.prepare(
-                request.mavenDependencies, request.localLibraries, directory, request.offline
+                roots, request.localLibraries, directory, request.offline
             )
             val mergedManifest = manifestMerger.merge(
                 request.manifest, libraries.manifests, File(directory, "AndroidManifest.xml"),
