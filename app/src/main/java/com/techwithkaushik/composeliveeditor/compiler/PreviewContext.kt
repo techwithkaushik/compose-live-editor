@@ -16,7 +16,13 @@ class PreviewContext(
     private val previewTheme = previewResources.newTheme().apply {
         if (themeId != 0) applyStyle(themeId, true)
     }
-    private val inflater by lazy { LayoutInflater.from(baseContext).cloneInContext(this) }
+    private val inflater by lazy {
+        // Start from the application inflater to avoid inheriting the host Activity factory.
+        LayoutInflater.from(baseContext.applicationContext).cloneInContext(this).apply {
+            check(factory == null && factory2 == null) { "Host inflater already has a factory" }
+            factory2 = PreviewWidgetFactory(this@PreviewContext)
+        }
+    }
 
     override fun getResources(): Resources = previewResources
     override fun getAssets(): AssetManager = previewResources.assets
