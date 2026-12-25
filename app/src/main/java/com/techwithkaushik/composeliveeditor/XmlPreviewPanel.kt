@@ -27,22 +27,26 @@ internal fun XmlPreviewPanel(source: String, file: File?, workspace: File, onClo
     var dependencies by remember(settingsKey) { mutableStateOf(preferences.getString("$settingsKey:dependencies", "").orEmpty()) }
     var offline by remember(settingsKey) { mutableStateOf(preferences.getBoolean("$settingsKey:offline", false)) }
     var repositories by remember(settingsKey) { mutableStateOf(preferences.getString("$settingsKey:repositories", "").orEmpty()) }
-    LaunchedEffect(settingsKey, theme, dependencies, offline, repositories) {
+    var buildType by remember(settingsKey) { mutableStateOf(preferences.getString("$settingsKey:buildType", "debug").orEmpty()) }
+    var flavors by remember(settingsKey) { mutableStateOf(preferences.getString("$settingsKey:flavors", "").orEmpty()) }
+    LaunchedEffect(settingsKey, theme, dependencies, offline, repositories, buildType, flavors) {
         preferences.edit().putString("$settingsKey:theme", theme)
             .putString("$settingsKey:dependencies", dependencies)
-            .putBoolean("$settingsKey:offline", offline).putString("$settingsKey:repositories", repositories).apply()
+            .putBoolean("$settingsKey:offline", offline).putString("$settingsKey:repositories", repositories).putString("$settingsKey:buildType", buildType).putString("$settingsKey:flavors", flavors).apply()
     }
 
     DisposableEffect(Unit) {
         onDispose { rendered?.close(); build?.close() }
     }
-    LaunchedEffect(source, file, theme, dependencies, offline, repositories) {
+    LaunchedEffect(source, file, theme, dependencies, offline, repositories, buildType, flavors) {
         delay(700)
         busy = true
         error = null
         var candidate: XmlPreviewEngine.Build? = null
         var packageName = "preview.project"
         val repositorySnapshot = repositories
+        val selectedType = buildType.trim()
+        val selectedFlavors = flavors.split(",").map { it.trim() }.filter { it.isNotEmpty() }
         try {
             val endpoints = repositorySnapshot.lineSequence().map { it.trim().trimEnd('/') }.filter { it.isNotEmpty() }.toList()
             val platforms = AndroidJarProvider(File(context.filesDir, "sdk"), context.assets)
@@ -66,9 +70,14 @@ internal fun XmlPreviewPanel(source: String, file: File?, workspace: File, onClo
                     project?.modules.orEmpty().forEach(::collect)
                     val moduleList = modules.values.toList()
                     packageName = project?.packageName ?: "preview.project"
+                    val sets = project?.let { PreviewSourceSets.select(it.main, selectedType, selectedFlavors) }.orEmpty()
+                    val variantSets = sets.drop(1)
                     val original = project?.main?.resolve("res") ?: file?.parentFile?.parentFile
                     if (original?.name == "res" && original.isDirectory) original.copyRecursively(res, overwrite = true)
-                    File(res, "layout").apply { mkdirs() }.resolve("$layout.xml").writeText(source)
+                    val edited = File(staging, "edited-res")
+                    val qualifier = file?.parentFile?.name?.takeIf { it == "layout" || it.startsWith("layout-") } ?: "layout"
+                    File(edited, qualifier).apply { mkdirs() }.resolve("$layout.xml").writeText(source)
+                    if (!res.walkTopDown().any { it.isFile }) edited.copyRecursively(res, overwrite = true)
                     val manifest = File(staging, "AndroidManifest.xml")
                     manifest.writeText("<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\" package=\"$packageName\"><application/></manifest>")
                     project?.let {
@@ -87,8 +96,8 @@ internal fun XmlPreviewPanel(source: String, file: File?, workspace: File, onClo
                     val libs = File(workspace, "libs").listFiles().orEmpty().filter { it.isFile && it.extension in setOf("aar", "jar") }
                     candidate = engine.build(XmlPreviewEngine.Request(ResourceApkBuilder.Request(
                         resourceDirectory = res, manifest = manifest, mavenDependencies = (roots + project?.dependencies.orEmpty() + moduleList.flatMap { it.dependencies }).distinctBy { it.coordinate.group to it.coordinate.artifact },
-                        localLibraries = (libs + project?.libraries.orEmpty() + moduleList.flatMap { it.libraries }).distinct(), assets = project?.assets, offline = offline, projectModules = moduleList
-                    ), sourceDirectories = (project?.sources.orEmpty() + moduleList.flatMap { it.sources }).distinct()), root)
+                        localLibraries = (libs + project?.libraries.orEmpty() + moduleList.flatMap { it.libraries }).distinct(), assets = project?.assets, offline = offline, projectModules = moduleList, resourceOverlays = PreviewSourceSets.resources(variantSets) + edited, assetOverlays = PreviewSourceSets.assets(variantSets)
+                    ), sourceDirectories = (PreviewSourceSets.sources(sets) + moduleList.flatMap { it.sources }).distinct()), root)
                 } finally { staging.deleteRecursively() }
             }
             currentCoroutineContext().ensureActive()
@@ -107,6 +116,8 @@ internal fun XmlPreviewPanel(source: String, file: File?, workspace: File, onClo
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(dependencies, { dependencies = it }, label = { Text("Maven dependencies (one per line)") })
             OutlinedTextField(repositories, { repositories = it }, label = { Text("Additional trusted HTTPS Maven repositories") })
+            OutlinedTextField(buildType, { buildType = it }, label = { Text("Build type") }, singleLine = true)
+            OutlinedTextField(flavors, { flavors = it }, label = { Text("Flavors (dimension order, comma separated)") })
             OutlinedTextField(theme, { theme = it }, label = { Text("Theme resource name (optional)") }, singleLine = true)
             Row { Checkbox(offline, { offline = it }); Text("Offline cache") }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
