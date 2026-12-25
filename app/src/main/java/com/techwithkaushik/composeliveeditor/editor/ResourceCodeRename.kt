@@ -22,8 +22,15 @@ object ResourceCodeRename {
         require(!imports.any { it.groupValues[1].contains(".R.") && it.groupValues[1] != fieldPath && it.groupValues[1].endsWith(".*") }) {
             "Wildcard resource imports require manual review"
         }
-        require(fieldImports.all { it.groupValues[2].isNotEmpty() }) {
-            "Unaliased static resource imports require semantic resolution"
+        val unaliased = fieldImports.any { it.groupValues[2].isEmpty() }
+        // Import-only edits are safe when no unqualified usages need resolution.
+        if (unaliased) {
+            val occurrences = Regex("""(?<![\w.])"""+Regex.escape(oldField)+"""(?!\w)""").findAll(code)
+            require(occurrences.none()) { "Unqualified resource usages require semantic resolution" }
+            require(!imports.any { it.groupValues[1] != fieldPath &&
+                (it.groupValues[1].substringAfterLast('.') == newField || it.groupValues[2] == newField) }) {
+                "Resource import name collision"
+            }
         }
         require(!Regex("""\b(?:class|object|interface|val|var)\s+R\b""").containsMatchIn(code)) { "Shadowed R symbol requires manual review" }
         val owners = (listOf("R") + aliases).joinToString("|") { Regex.escape(it) }
