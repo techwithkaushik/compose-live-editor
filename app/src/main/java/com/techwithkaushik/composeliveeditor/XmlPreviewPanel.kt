@@ -1,6 +1,8 @@
 package com.techwithkaushik.composeliveeditor
 
 import android.widget.FrameLayout
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -21,6 +23,22 @@ internal fun XmlPreviewPanel(source: String, file: File?, workspace: File, onClo
     var rendered by remember { mutableStateOf<XmlPreviewEngine.Rendered?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
+    val libraryStore = remember(context, workspace) { PreviewLibraryStore(context, workspace) }
+    var importedLibraries by remember(libraryStore) { mutableStateOf(libraryStore.list()) }
+    var importError by remember { mutableStateOf<String?>(null) }
+    var importing by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) scope.launch {
+            importing = true
+            importError = null
+            try {
+                withContext(Dispatchers.IO) { uris.forEach { libraryStore.import(it) } }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { importError = e.message ?: "Library import failed" }
+            finally { importedLibraries = libraryStore.list(); importing = false }
+        }
+    }
     val preferences = remember(context) { context.getSharedPreferences("xml_preview", 0) }
     val settingsKey = remember(file, workspace) { (file?.absolutePath ?: workspace.absolutePath) }
     var theme by remember(settingsKey) { mutableStateOf(preferences.getString("$settingsKey:theme", "").orEmpty()) }
@@ -38,13 +56,14 @@ internal fun XmlPreviewPanel(source: String, file: File?, workspace: File, onClo
     DisposableEffect(Unit) {
         onDispose { rendered?.close(); build?.close() }
     }
-    LaunchedEffect(source, file, theme, dependencies, offline, repositories, buildType, flavors) {
+    LaunchedEffect(source, file, theme, dependencies, offline, repositories, buildType, flavors, importedLibraries) {
         delay(700)
         busy = true
         error = null
         var candidate: XmlPreviewEngine.Build? = null
         var packageName = "preview.project"
         val repositorySnapshot = repositories
+        val librarySnapshot = importedLibraries
         val selectedType = buildType.trim()
         val selectedFlavors = flavors.split(",").map { it.trim() }.filter { it.isNotEmpty() }
         try {
@@ -96,7 +115,7 @@ internal fun XmlPreviewPanel(source: String, file: File?, workspace: File, onClo
                     val libs = File(workspace, "libs").listFiles().orEmpty().filter { it.isFile && it.extension in setOf("aar", "jar") }
                     candidate = engine.build(XmlPreviewEngine.Request(ResourceApkBuilder.Request(
                         resourceDirectory = res, manifest = manifest, mavenDependencies = (roots + project?.dependencies.orEmpty() + moduleList.flatMap { it.dependencies }).distinctBy { it.coordinate.group to it.coordinate.artifact },
-                        localLibraries = (libs + project?.libraries.orEmpty() + moduleList.flatMap { it.libraries }).distinct(), assets = project?.assets, offline = offline, projectModules = moduleList, resourceOverlays = PreviewSourceSets.resources(variantSets) + edited, assetOverlays = PreviewSourceSets.assets(variantSets), manifestOverlays = variantSets.map { File(it, "AndroidManifest.xml") }.filter { it.isFile },
+                        localLibraries = (librarySnapshot + libs + project?.libraries.orEmpty() + moduleList.flatMap { it.libraries }).distinct(), assets = project?.assets, offline = offline, projectModules = moduleList, resourceOverlays = PreviewSourceSets.resources(variantSets) + edited, assetOverlays = PreviewSourceSets.assets(variantSets), manifestOverlays = variantSets.map { File(it, "AndroidManifest.xml") }.filter { it.isFile },
                         compileSdk = project?.compileSdk ?: 36, minSdk = project?.minSdk ?: 26, targetSdk = project?.targetSdk ?: 36
                     ), sourceDirectories = (PreviewSourceSets.sources(sets) + moduleList.flatMap { it.sources }).distinct()), root)
                 } finally { staging.deleteRecursively() }
@@ -115,6 +134,19 @@ internal fun XmlPreviewPanel(source: String, file: File?, workspace: File, onClo
     }
     AlertDialog(onDismissRequest = onClose, title = { Text("XML live preview") }, text = {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Imported libraries", style = MaterialTheme.typography.titleSmall)
+            Text("Only import trusted libraries: preview executes their code.")
+            TextButton(onClick = { picker.launch(arrayOf("*/*")) }, enabled = !importing && !busy) { Text("Import AAR / JAR") }
+            importedLibraries.forEach { library ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(library.name, Modifier.weight(1f))
+                    TextButton(enabled = !importing && !busy, onClick = {
+                        try { libraryStore.remove(library); importedLibraries = libraryStore.list() }
+                        catch (e: Exception) { importError = e.message }
+                    }) { Text("Remove") }
+                }
+            }
+            importError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             OutlinedTextField(dependencies, { dependencies = it }, label = { Text("Maven dependencies (one per line)") })
             OutlinedTextField(repositories, { repositories = it }, label = { Text("Additional trusted HTTPS Maven repositories") })
             OutlinedTextField(buildType, { buildType = it }, label = { Text("Build type") }, singleLine = true)
