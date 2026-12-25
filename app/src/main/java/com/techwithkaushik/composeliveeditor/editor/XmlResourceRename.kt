@@ -4,17 +4,33 @@ import java.io.File
 
 object XmlResourceRename {
     data class Change(val file: File, val before: String, val after: String)
-    data class Plan(val oldName: String, val newName: String, val changes: List<Change>)
+    data class Move(val from: File, val to: File)
+    data class Plan(val oldName: String, val newName: String, val changes: List<Change>, val moves: List<Move> = emptyList())
     fun plan(workspace: File, source: String, cursor: Int, active: File?, newName: String): Plan {
         require(Regex("[a-zA-Z_][a-zA-Z0-9_]*").matches(newName)) { "Invalid resource identifier" }
-        val selected = Regex("""@\+?(id|string|color|dimen|bool|integer)/([A-Za-z_][A-Za-z0-9_]*)""").findAll(source)
+        val selected = Regex("""@\+?(id|string|color|dimen|bool|integer|layout|drawable|mipmap|font|menu|anim|animator|xml|raw|navigation)/([A-Za-z_][A-Za-z0-9_]*)""").findAll(source)
             .firstOrNull { cursor in it.range.first..(it.range.last+1) } ?: error("Select a supported resource reference")
         val type = selected.groupValues[1]
         val old = selected.groupValues[2]
         require(old != newName) { "Name is unchanged" }
         val root = workspace.canonicalFile.toPath()
         val changes = mutableListOf<Change>()
-        var declaration = false
+        val moves = mutableListOf<Move>()
+        val fileTypes = setOf("layout", "drawable", "mipmap", "font", "menu", "anim", "animator", "xml", "raw", "navigation", "color")
+        if (type in fileTypes) {
+            require(Regex("[a-z_][a-z0-9_]*").matches(newName)) { "Invalid resource filename" }
+            val candidates = workspace.walkTopDown().maxDepth(16)
+                .onEnter { it.name !in setOf(".git", ".gradle", "build") && it.canonicalFile.toPath().startsWith(root) }
+                .filter { it.isFile && it.parentFile?.parentFile?.name == "res" && it.parentFile?.name?.substringBefore('-') == type }.take(12001).toList()
+            require(candidates.size <= 12000) { "Resource scan limit exceeded" }
+            for (file in candidates) {
+                require(file.canonicalFile.toPath().startsWith(root)) { "Unsafe resource path" }
+                val base = file.name.substringBefore('.')
+                require(base != newName) { "Target resource filename exists: " + file.name }
+                if (base == old) moves.add(Move(file, File(file.parentFile, newName + file.name.removePrefix(old))))
+            }
+        }
+        var declaration = moves.isNotEmpty()
         val oldPattern = Regex("""(@\+?${type}/)"""+Regex.escape(old)+"""(?![\w.])""")
         val newPattern = Regex("""@\+?${type}/"""+Regex.escape(newName)+"""(?![\w.])""")
         val codeOld = Regex("""\bR\s*\.\s*${type}\s*\.\s*"""+Regex.escape(old)+"""\b""")
@@ -53,18 +69,27 @@ object XmlResourceRename {
             }
             if (after != before) changes.add(Change(file,before,after))
         }
-        require(declaration && changes.isNotEmpty()) { "No local resource declaration found" }
-        return Plan(old,newName,changes)
+        require(declaration && (changes.isNotEmpty() || moves.isNotEmpty())) { "No local resource declaration found" }
+        return Plan(old,newName,changes,moves)
     }
     @Synchronized fun apply(plan: Plan) {
         require(plan.changes.all { it.file.readText() == it.before }) { "Files changed; regenerate rename preview" }
+        require(plan.moves.all { it.from.isFile && !it.to.exists() }) { "Resource paths changed; regenerate preview" }
+        val moved = mutableListOf<Move>()
         val written = mutableListOf<Change>()
         try {
             for (change in plan.changes) {
                 written.add(change)
                 change.file.writeText(change.after)
             }
+            for (move in plan.moves) {
+                java.nio.file.Files.move(move.from.toPath(), move.to.toPath())
+                moved.add(move)
+            }
         } catch (failure: Exception) {
+            for (move in moved.asReversed()) {
+                try { java.nio.file.Files.move(move.to.toPath(), move.from.toPath()) } catch (rollback: Exception) { failure.addSuppressed(rollback) }
+            }
             for (change in written.asReversed()) {
                 try { change.file.writeText(change.before) } catch (rollback: Exception) { failure.addSuppressed(rollback) }
             }
