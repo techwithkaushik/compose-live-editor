@@ -58,6 +58,13 @@ internal fun XmlPreviewPanel(source: String, file: File?, workspace: File, onClo
                 try {
                     val res = File(staging, "res").apply { mkdirs() }
                     val project = PreviewProjectDiscovery().discover(file, workspace)
+                    val modules = linkedMapOf<File, PreviewProjectDiscovery.Project>()
+                    fun collect(module: PreviewProjectDiscovery.Project) {
+                        module.modules.forEach(::collect)
+                        modules[module.main.canonicalFile] = module
+                    }
+                    project?.modules.orEmpty().forEach(::collect)
+                    val moduleList = modules.values.toList()
                     packageName = project?.packageName ?: "preview.project"
                     val original = project?.main?.resolve("res") ?: file?.parentFile?.parentFile
                     if (original?.name == "res" && original.isDirectory) original.copyRecursively(res, overwrite = true)
@@ -79,9 +86,9 @@ internal fun XmlPreviewPanel(source: String, file: File?, workspace: File, onClo
                     }.toList()
                     val libs = File(workspace, "libs").listFiles().orEmpty().filter { it.isFile && it.extension in setOf("aar", "jar") }
                     candidate = engine.build(XmlPreviewEngine.Request(ResourceApkBuilder.Request(
-                        resourceDirectory = res, manifest = manifest, mavenDependencies = (roots + project?.dependencies.orEmpty()).distinctBy { it.coordinate.group to it.coordinate.artifact },
-                        localLibraries = (libs + project?.libraries.orEmpty()).distinct(), assets = project?.assets, offline = offline
-                    ), sourceDirectories = project?.sources.orEmpty()), root)
+                        resourceDirectory = res, manifest = manifest, mavenDependencies = (roots + project?.dependencies.orEmpty() + moduleList.flatMap { it.dependencies }).distinctBy { it.coordinate.group to it.coordinate.artifact },
+                        localLibraries = (libs + project?.libraries.orEmpty() + moduleList.flatMap { it.libraries }).distinct(), assets = project?.assets, offline = offline, projectModules = moduleList
+                    ), sourceDirectories = (project?.sources.orEmpty() + moduleList.flatMap { it.sources }).distinct()), root)
                 } finally { staging.deleteRecursively() }
             }
             currentCoroutineContext().ensureActive()
