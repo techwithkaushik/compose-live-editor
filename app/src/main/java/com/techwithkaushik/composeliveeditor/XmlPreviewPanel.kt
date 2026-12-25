@@ -53,10 +53,19 @@ internal fun XmlPreviewPanel(source: String, file: File?, workspace: File, modif
             .putBoolean("$settingsKey:offline", offline).putString("$settingsKey:repositories", repositories).putString("$settingsKey:buildType", buildType).putString("$settingsKey:flavors", flavors).apply()
     }
 
+    var widthDp by rememberSaveableDevice(settingsKey, "width", "360", preferences)
+    var heightDp by rememberSaveableDevice(settingsKey, "height", "640", preferences)
+    var density by rememberSaveableDevice(settingsKey, "density", "160", preferences)
+    var fontScale by rememberSaveableDevice(settingsKey, "fontScale", "1.0", preferences)
+    var locale by rememberSaveableDevice(settingsKey, "locale", "", preferences)
+    var night by rememberSaveableDevice(settingsKey, "night", "system", preferences)
+    val device = remember(widthDp, heightDp, density, fontScale, locale, night) {
+        runCatching { PreviewDeviceConfiguration(widthDp.toInt(), heightDp.toInt(), density.toInt(), fontScale.toFloat(), locale.trim(), night) }
+    }
     DisposableEffect(Unit) {
         onDispose { rendered?.close(); build?.close() }
     }
-    LaunchedEffect(source, file, theme, dependencies, offline, repositories, buildType, flavors, importedLibraries) {
+    LaunchedEffect(source, file, theme, dependencies, offline, repositories, buildType, flavors, importedLibraries, device) {
         delay(700)
         busy = true
         error = null
@@ -67,6 +76,7 @@ internal fun XmlPreviewPanel(source: String, file: File?, workspace: File, modif
         val selectedType = buildType.trim()
         val selectedFlavors = flavors.split(",").map { it.trim() }.filter { it.isNotEmpty() }
         try {
+            val configuredContext = device.getOrThrow().apply(context)
             val endpoints = repositorySnapshot.lineSequence().map { it.trim().trimEnd('/') }.filter { it.isNotEmpty() }.toList()
             val platforms = AndroidJarProvider(File(context.filesDir, "sdk"), context.assets)
             val compiler = Aapt2Compiler(NativeToolRunner(context))
@@ -121,7 +131,7 @@ internal fun XmlPreviewPanel(source: String, file: File?, workspace: File, modif
                 } finally { staging.deleteRecursively() }
             }
             currentCoroutineContext().ensureActive()
-            val next = engine.render(context, checkNotNull(candidate), packageName, layout, theme.trim().ifEmpty { null })
+            val next = engine.render(configuredContext, checkNotNull(candidate), packageName, layout, theme.trim().ifEmpty { null })
             rendered?.close()
             build?.close()
             build = candidate
@@ -141,6 +151,18 @@ internal fun XmlPreviewPanel(source: String, file: File?, workspace: File, modif
                 TextButton(onClick = onClose) { Text("Close") }
             }
             if (showSettings) Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())) {
+            Text("Device configuration", style = MaterialTheme.typography.titleSmall)
+            Row {
+                OutlinedTextField(widthDp, { widthDp = it }, Modifier.weight(1f), label = { Text("Width dp") }, singleLine = true)
+                OutlinedTextField(heightDp, { heightDp = it }, Modifier.weight(1f), label = { Text("Height dp") }, singleLine = true)
+            }
+            TextButton(onClick = { val old = widthDp; widthDp = heightDp; heightDp = old }) { Text("Rotate") }
+            OutlinedTextField(density, { density = it }, label = { Text("Density dpi") }, singleLine = true)
+            OutlinedTextField(fontScale, { fontScale = it }, label = { Text("Font scale") }, singleLine = true)
+            OutlinedTextField(locale, { locale = it }, label = { Text("Locale (e.g. hi-IN)") }, singleLine = true)
+            Row { listOf("system", "light", "dark").forEach { mode ->
+                FilterChip(selected = night == mode, onClick = { night = mode }, label = { Text(mode) })
+            } }
             Text("Imported libraries", style = MaterialTheme.typography.titleSmall)
             Text("Only import trusted libraries: preview executes their code.")
             TextButton(onClick = { picker.launch(arrayOf("*/*")) }, enabled = !importing && !busy) { Text("Import AAR / JAR") }
@@ -176,4 +198,13 @@ internal fun XmlPreviewPanel(source: String, file: File?, workspace: File, modif
             })
         }
     }
+}
+
+@Composable
+private fun rememberSaveableDevice(key: String, field: String, fallback: String, preferences: android.content.SharedPreferences): MutableState<String> {
+    val state = remember(key, field) { mutableStateOf(preferences.getString("$key:$field", fallback) ?: fallback) }
+    LaunchedEffect(key, field, state.value) {
+        preferences.edit().putString("$key:$field", state.value).apply()
+    }
+    return state
 }
