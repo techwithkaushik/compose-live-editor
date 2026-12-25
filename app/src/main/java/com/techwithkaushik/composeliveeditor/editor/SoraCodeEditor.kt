@@ -9,6 +9,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 import io.github.rosemoe.sora.event.ContentChangeEvent
+import io.github.rosemoe.sora.event.SelectionChangeEvent
 import io.github.rosemoe.sora.lang.diagnostic.DiagnosticDetail
 import io.github.rosemoe.sora.lang.diagnostic.DiagnosticRegion
 import io.github.rosemoe.sora.lang.diagnostic.DiagnosticsContainer
@@ -63,6 +64,7 @@ fun SoraCodeEditor(
     xmlMode: Boolean = false,
     xmlKeywords: Array<String> = emptyArray(),
 ) {
+    val currentXmlKeywords = rememberUpdatedState(xmlKeywords)
     val currentOnSourceChange = rememberUpdatedState(onSourceChange)
     val currentDiagnostics = rememberUpdatedState(diagnostics)
     val currentDarkTheme = rememberUpdatedState(darkTheme)
@@ -97,7 +99,14 @@ fun SoraCodeEditor(
                 setTabWidth(4)
                 setDiagnostics(buildDiagnostics(this, currentDiagnostics.value))
                 currentOnHistoryChanged.value(canUndo(), canRedo())
+                fun refreshXmlCompletion() {
+                    if (xmlMode) kotlinLanguage.setCompleterKeywords(
+                        XmlContextCompletion.filter(text.toString(), cursor.left, currentXmlKeywords.value)
+                    )
+                }
+                subscribeAlways<SelectionChangeEvent> { refreshXmlCompletion() }
                 subscribeAlways<ContentChangeEvent> {
+                    refreshXmlCompletion()
                     if (!controller.suppressContentChanges) {
                         currentOnSourceChange.value(text.toString())
                     }
@@ -123,7 +132,7 @@ fun SoraCodeEditor(
             ) {
                 editor.colorScheme = KotlinTextMateSupport.colorScheme(currentDarkTheme.value)
             }
-            if (xmlMode) (editor.editorLanguage as? TextMateLanguage)?.setCompleterKeywords(xmlKeywords)
+            if (xmlMode) (editor.editorLanguage as? TextMateLanguage)?.setCompleterKeywords(XmlContextCompletion.filter(editor.text.toString(), editor.cursor.left, xmlKeywords))
             editor.setDiagnostics(buildDiagnostics(editor, currentDiagnostics.value))
         },
         onRelease = { editor ->
