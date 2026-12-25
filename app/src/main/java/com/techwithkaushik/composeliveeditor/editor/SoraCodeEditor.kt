@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Typeface
 import android.util.TypedValue
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
@@ -59,12 +60,14 @@ fun SoraCodeEditor(
     controller: SoraEditorController,
     onHistoryChanged: (canUndo: Boolean, canRedo: Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    xmlMode: Boolean = false,
 ) {
     val currentOnSourceChange = rememberUpdatedState(onSourceChange)
     val currentDiagnostics = rememberUpdatedState(diagnostics)
     val currentDarkTheme = rememberUpdatedState(darkTheme)
     val currentOnHistoryChanged = rememberUpdatedState(onHistoryChanged)
 
+    key(xmlMode) {
     AndroidView(
         modifier = modifier,
         factory = { context ->
@@ -79,10 +82,10 @@ fun SoraCodeEditor(
                 setUndoEnabled(true)
                 controller.attach(this)
                 setText(source)
-                val kotlinLanguage = TextMateLanguage.create("source.kotlin", true).apply {
+                val kotlinLanguage = TextMateLanguage.create(if (xmlMode) "text.xml" else "source.kotlin", true).apply {
                     // TextMate contributes document identifiers; this catalog adds Kotlin
                     // and Compose APIs so completion works before a symbol is imported.
-                    setCompleterKeywords(ComposeEditorLanguageTools.completionKeywords())
+                    if (!xmlMode) setCompleterKeywords(ComposeEditorLanguageTools.completionKeywords())
                     setAutoCompleteEnabled(true)
                 }
                 setEditorLanguage(kotlinLanguage)
@@ -126,6 +129,7 @@ fun SoraCodeEditor(
             editor.release()
         },
     )
+    }
 }
 
 private object KotlinTextMateSupport {
