@@ -246,6 +246,14 @@ private fun ComposeEditorApp() {
         }
     }
 
+    var definitionTargets by remember { mutableStateOf(emptyList<com.techwithkaushik.composeliveeditor.editor.XmlDefinitionFinder.Target>()) }
+    var pendingLine by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(activeFile, pendingLine) {
+        val line = pendingLine ?: return@LaunchedEffect
+        delay(100)
+        editorController.goToLine(line)
+        pendingLine = null
+    }
     val xmlMode = activeFile?.extension.equals("xml", ignoreCase = true)
     LaunchedEffect(source, selectedPreviewName, showPreview, xmlMode) {
         previewResult = if (showPreview && !xmlMode) {
@@ -294,6 +302,36 @@ private fun ComposeEditorApp() {
     }
 
     MaterialTheme(colorScheme = if (darkTheme) darkColorScheme() else lightColorScheme()) {
+    if (definitionTargets.isNotEmpty()) androidx.compose.material3.AlertDialog(
+        onDismissRequest = { definitionTargets = emptyList() },
+        title = { Text("Go to definition") },
+        text = {
+            Column(Modifier.height(240.dp).verticalScroll(rememberScrollState())) {
+                definitionTargets.forEach { target ->
+                    androidx.compose.material3.TextButton(onClick = {
+                        definitionTargets = emptyList()
+                        coroutineScope.launch {
+                            val origin = activeFile
+                            val snapshot = source
+                            val loaded = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    origin?.writeText(snapshot)
+                                    if (target.file == origin) snapshot else target.file.readText()
+                                }
+                            }
+                            if (activeFile == origin && source == snapshot) loaded.onSuccess {
+                                activeFile = target.file
+                                source = it
+                                isDirty = false
+                                pendingLine = target.line
+                            }.onFailure { Toast.makeText(context, "Unable to open definition", Toast.LENGTH_SHORT).show() }
+                        }
+                    }) { Text(target.file.relativeTo(workspaceDirectory).path + ":" + target.line) }
+                }
+            }
+        },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = { definitionTargets = emptyList() }) { Text("Close") } }
+    )
     Scaffold(
         modifier = Modifier.imePadding(),
         topBar = {
@@ -331,6 +369,20 @@ private fun ComposeEditorApp() {
                         }, enabled = canRedo) {
                             Icon(Icons.Filled.Redo, contentDescription = "Redo")
                         }
+                        if (xmlMode) androidx.compose.material3.TextButton(onClick = {
+                            val snapshot = source
+                            val origin = activeFile
+                            val cursor = editorController.cursorOffset()
+                            coroutineScope.launch {
+                                val targets = withContext(Dispatchers.IO) {
+                                    runCatching { com.techwithkaushik.composeliveeditor.editor.XmlDefinitionFinder.find(workspaceDirectory, snapshot, cursor) }.getOrDefault(emptyList())
+                                }
+                                if (activeFile == origin && source == snapshot) {
+                                    definitionTargets = targets
+                                    if (targets.isEmpty()) Toast.makeText(context, "Definition not found in workspace", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }) { Text("Definition") }
                         IconButton(onClick = { showFileManager = true }) {
                             Icon(Icons.Filled.FolderOpen, contentDescription = "File explorer")
                         }
