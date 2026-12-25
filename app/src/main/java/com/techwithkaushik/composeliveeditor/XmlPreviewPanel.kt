@@ -17,12 +17,6 @@ import java.io.File
 @Composable
 internal fun XmlPreviewPanel(source: String, file: File?, workspace: File, onClose: () -> Unit) {
     val context = LocalContext.current
-    val engine = remember(context) {
-        val platforms = AndroidJarProvider(File(context.filesDir, "sdk"), context.assets)
-        val compiler = Aapt2Compiler(NativeToolRunner(context))
-        val resolver = MavenDependencyResolver(MavenArtifactCache(File(context.filesDir, "maven")))
-        XmlPreviewEngine(ResourceApkBuilder(DependencyManager(resolver, compiler), compiler, platforms), platforms)
-    }
     var build by remember { mutableStateOf<XmlPreviewEngine.Build?>(null) }
     var rendered by remember { mutableStateOf<XmlPreviewEngine.Rendered?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -32,22 +26,30 @@ internal fun XmlPreviewPanel(source: String, file: File?, workspace: File, onClo
     var theme by remember(settingsKey) { mutableStateOf(preferences.getString("$settingsKey:theme", "").orEmpty()) }
     var dependencies by remember(settingsKey) { mutableStateOf(preferences.getString("$settingsKey:dependencies", "").orEmpty()) }
     var offline by remember(settingsKey) { mutableStateOf(preferences.getBoolean("$settingsKey:offline", false)) }
-    LaunchedEffect(settingsKey, theme, dependencies, offline) {
+    var repositories by remember(settingsKey) { mutableStateOf(preferences.getString("$settingsKey:repositories", "").orEmpty()) }
+    LaunchedEffect(settingsKey, theme, dependencies, offline, repositories) {
         preferences.edit().putString("$settingsKey:theme", theme)
             .putString("$settingsKey:dependencies", dependencies)
-            .putBoolean("$settingsKey:offline", offline).apply()
+            .putBoolean("$settingsKey:offline", offline).putString("$settingsKey:repositories", repositories).apply()
     }
 
     DisposableEffect(Unit) {
         onDispose { rendered?.close(); build?.close() }
     }
-    LaunchedEffect(source, file, theme, dependencies, offline) {
+    LaunchedEffect(source, file, theme, dependencies, offline, repositories) {
         delay(700)
         busy = true
         error = null
         var candidate: XmlPreviewEngine.Build? = null
         var packageName = "preview.project"
+        val repositorySnapshot = repositories
         try {
+            val endpoints = repositorySnapshot.lineSequence().map { it.trim().trimEnd('/') }.filter { it.isNotEmpty() }.toList()
+            val platforms = AndroidJarProvider(File(context.filesDir, "sdk"), context.assets)
+            val compiler = Aapt2Compiler(NativeToolRunner(context))
+            val resolver = MavenDependencyResolver(MavenArtifactCache(File(context.filesDir, "maven"),
+                (MavenArtifactCache.DEFAULT_REPOSITORIES + endpoints).distinct()))
+            val engine = XmlPreviewEngine(ResourceApkBuilder(DependencyManager(resolver, compiler), compiler, platforms), platforms)
             val layout = file?.nameWithoutExtension ?: "preview"
             require(layout.matches(Regex("[a-z][a-z0-9_]*"))) { "Invalid Android layout filename" }
             withContext(Dispatchers.IO + NonCancellable) {
@@ -97,6 +99,7 @@ internal fun XmlPreviewPanel(source: String, file: File?, workspace: File, onClo
     AlertDialog(onDismissRequest = onClose, title = { Text("XML live preview") }, text = {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(dependencies, { dependencies = it }, label = { Text("Maven dependencies (one per line)") })
+            OutlinedTextField(repositories, { repositories = it }, label = { Text("Additional trusted HTTPS Maven repositories") })
             OutlinedTextField(theme, { theme = it }, label = { Text("Theme resource name (optional)") }, singleLine = true)
             Row { Checkbox(offline, { offline = it }); Text("Offline cache") }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
