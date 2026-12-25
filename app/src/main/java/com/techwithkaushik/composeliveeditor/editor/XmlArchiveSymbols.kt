@@ -10,6 +10,7 @@ object XmlArchiveSymbols {
         val symbols = linkedSetOf<String>()
         val factory = DocumentBuilderFactory.newInstance()
         factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+        val hierarchy = XmlClassHierarchy()
         fun className(path: String) {
             if (!path.endsWith(".class") || '$' in path || path.startsWith("META-INF/")) return
             val name = path.removeSuffix(".class").replace('/', '.')
@@ -23,7 +24,9 @@ object XmlArchiveSymbols {
                     while (entries.hasMoreElements() && count++ < 100000) {
                         val entry = entries.nextElement()
                         val path = entry.name
-                        if (file.extension == "jar") className(path)
+                        if (file.extension == "jar" && path.endsWith(".class") && entry.size in 1..1048576) {
+                            runCatching { zip.getInputStream(entry).use { hierarchy.read(it) } }
+                        }
                         if (file.extension == "aar" && (path == "classes.jar" || path.startsWith("libs/") && path.endsWith(".jar"))) {
                             if (entry.size !in 1..(64L * 1024 * 1024)) continue
                             ZipInputStream(zip.getInputStream(entry)).use { nested ->
@@ -31,7 +34,9 @@ object XmlArchiveSymbols {
                                 val buffer = ByteArray(8192)
                                 repeat(50000) {
                                     val item = nested.nextEntry ?: return@use
-                                    className(item.name)
+                                    if (item.name.endsWith(".class")) {
+                                        runCatching { hierarchy.read(nested) }
+                                    }
                                     while (true) {
                                         val n = nested.read(buffer)
                                         if (n < 0) break
@@ -59,6 +64,11 @@ object XmlArchiveSymbols {
                                     val node = nodes.item(i) as? org.w3c.dom.Element ?: continue
                                     val name = node.getAttribute("name")
                                     if (name.isNotBlank()) symbols.add(if (':' in name) name else "app:$name")
+                                    val children = node.childNodes
+                                    for (j in 0 until children.length) {
+                                        val child = children.item(j) as? org.w3c.dom.Element ?: continue
+                                        if (child.tagName in setOf("enum", "flag")) child.getAttribute("name").takeIf { it.isNotBlank() }?.let { symbols.add(it) }
+                                    }
                                 }
                             }
                         }
@@ -66,6 +76,6 @@ object XmlArchiveSymbols {
                 }
             }
         }
-        return symbols
+        return symbols + hierarchy.widgets()
     }
 }
