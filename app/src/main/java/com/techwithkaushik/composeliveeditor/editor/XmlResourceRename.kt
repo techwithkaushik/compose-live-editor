@@ -39,12 +39,22 @@ object XmlResourceRename {
             .onEnter { it.name !in setOf(".git", ".gradle", "build") && it.canonicalFile.toPath().startsWith(root) }
             .filter { it.isFile && it.extension in setOf("xml","kt","java") }.take(12001).toList()
         require(files.size <= 12000) { "Workspace exceeds rename scan limit" }
+        val namespaces = files.filter { it.name == "AndroidManifest.xml" }.mapNotNull { manifest ->
+            val module = manifest.parentFile?.parentFile?.parentFile
+            val script = listOfNotNull(module?.resolve("build.gradle.kts"), module?.resolve("build.gradle")).firstOrNull { it.isFile }
+            val declared = script?.readText()?.let { Regex("""\bnamespace\s*(?:=\s*)?["']([\w.]+)["']""").find(it)?.groupValues?.get(1) }
+            declared ?: Regex("""<manifest\b[^<>]*\bpackage\s*=\s*["']([\w.]+)["']""").find(manifest.readText())?.groupValues?.get(1)
+        }.distinct()
         for (file in files) {
             require(file.canonicalFile.toPath().startsWith(root) && file.length() <= 2*1024*1024) { "Unsafe or oversized source file" }
             val before = if (file == active) source else file.readText()
             if (file.extension != "xml") {
                 if (type == "attr") require(!Regex("""\bR\s*\.\s*styleable\s*\.\s*\w+_"""+Regex.escape(old)+"""\b""").containsMatchIn(before)) { "Generated styleable references require manual review: "+file.name }
-                require(!codeOld.containsMatchIn(before)) { "Code references require manual rename: "+file.name }
+                if (codeOld.containsMatchIn(before) || before.contains(old.replace('.', '_'))) {
+                    require(namespaces.size == 1) { "Resource namespace is ambiguous; code references require manual review" }
+                    val rewritten = ResourceCodeRename.rewrite(before, type, old, newName, namespaces.single())
+                    if (rewritten != before) changes.add(Change(file, before, rewritten))
+                }
                 continue
             }
             require(!newPattern.containsMatchIn(before)) { "Target ID already exists or is referenced: "+file.name }
