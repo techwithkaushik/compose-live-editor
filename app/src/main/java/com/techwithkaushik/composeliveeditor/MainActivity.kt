@@ -372,6 +372,19 @@ private fun ComposeEditorApp() {
                         if (xmlMode) androidx.compose.material3.TextButton(onClick = {
                             val snapshot = source
                             val origin = activeFile
+                            coroutineScope.launch {
+                                val formatted = withContext(Dispatchers.Default) {
+                                    runCatching { com.techwithkaushik.composeliveeditor.editor.XmlFormatter.format(snapshot) }
+                                }
+                                if (activeFile == origin && source == snapshot) formatted.onSuccess {
+                                    if (it != snapshot) { source = it; isDirty = true }
+                                    else Toast.makeText(context, "No safe formatting changes", Toast.LENGTH_SHORT).show()
+                                }.onFailure { Toast.makeText(context, it.message ?: "Formatting failed", Toast.LENGTH_SHORT).show() }
+                            }
+                        }) { Text("Format") }
+                        if (xmlMode) androidx.compose.material3.TextButton(onClick = {
+                            val snapshot = source
+                            val origin = activeFile
                             val cursor = editorController.cursorOffset()
                             coroutineScope.launch {
                                 val targets = withContext(Dispatchers.IO) {
