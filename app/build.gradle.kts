@@ -107,6 +107,14 @@ android {
         }
     }
     packaging {
+        resources {
+            // Several embedded JVM tooling libraries ship the same legal-notice paths.
+            // Merge their contents rather than dropping licenses or executable resources.
+            merges += setOf(
+                "META-INF/LGPL*", "META-INF/AL2.0", "META-INF/ASL2.0",
+                "META-INF/LICENSE*", "META-INF/NOTICE*", "META-INF/DEPENDENCIES"
+            )
+        }
         jniLibs {
             useLegacyPackaging = true
             keepDebugSymbols += "**/libaapt2.so"
