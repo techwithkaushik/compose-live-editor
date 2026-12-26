@@ -31,22 +31,12 @@ object ResourceOwnershipIndex {
                         if (type != "values") add(type,file.name.substringBefore('.'))
                         if (file.extension != "xml") continue
                         require(file.length() <= 2*1024*1024) { "Resource XML exceeds index limit" }
-                        val xml = file.readText().replace(Regex("""<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?]]>"""), "")
+                        val raw = file.readText()
+                        val xml = raw.replace(Regex("""<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?]]>"""), "")
                         Regex("""@\+id/([A-Za-z_]\w*)""").findAll(xml).forEach { add("id",it.groupValues[1]) }
                         if (type != "values") continue
-                        val tags = Regex("""<([A-Za-z][\w-]*)\b([^<>]*)>""")
-                        val attrs = Regex("""\b(name|type)\s*=\s*["']([^"']+)["']""")
-                        for (tag in tags.findAll(xml)) {
-                            val fields = attrs.findAll(tag.groupValues[2]).associate { it.groupValues[1] to it.groupValues[2] }
-                            val name = fields["name"] ?: continue
-                            val kind = when (tag.groupValues[1]) {
-                                "item" -> fields["type"] ?: continue
-                                "string-array","integer-array" -> "array"
-                                "declare-styleable" -> "styleable"
-                                "resources","public","eat-comment","skip" -> continue
-                                else -> tag.groupValues[1]
-                            }
-                            add(kind,name)
+                        for (symbol in ValueResourceSymbols.scan(raw)) {
+                            if (symbol.kind == ValueResourceSymbols.Kind.DECLARATION) add(symbol.type,symbol.name)
                         }
                     }
                 }
