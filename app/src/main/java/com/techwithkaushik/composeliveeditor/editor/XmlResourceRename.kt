@@ -1,21 +1,15 @@
 package com.techwithkaushik.composeliveeditor.editor
 
 import java.io.File
+import com.techwithkaushik.composeliveeditor.editor.XmlResourceTokens.resourceReference
+import com.techwithkaushik.composeliveeditor.editor.XmlResourceTokens.protectedXml
+import com.techwithkaushik.composeliveeditor.editor.XmlResourceTokens.isReference
 
 object XmlResourceRename {
     data class Change(val file: File, val before: String, val after: String)
     data class Move(val from: File, val to: File)
     data class Plan(val oldName: String, val newName: String, val changes: List<Change>, val moves: List<Move> = emptyList())
-    private val qualifiedTypes = setOf("string","color","dimen","bool","integer","plurals","array","layout","drawable","mipmap","font","menu","anim","animator","xml","raw","navigation")
-    private val resourceReference = Regex("""(@\+?|\?)(?:([*]?[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*):)?(id|attr|string|color|dimen|bool|integer|plurals|array|style|layout|drawable|mipmap|font|menu|anim|animator|xml|raw|navigation)/([A-Za-z_][A-Za-z0-9_.]*)(?![\w.])""")
-    private fun protectedXml(source: String) = Regex("""<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?]]>|<\?[\s\S]*?\?>""").findAll(source).map { it.range }.toList()
-    private fun isReference(source: String, match: MatchResult, protected: List<IntRange>): Boolean {
-        if (protected.any { match.range.first in it }) return false
-        // Android XML resource text can escape @ or ? with a backslash.
-        var index = match.range.first-1
-        while (index >= 0 && source[index] == '\\') index--
-        return (match.range.first-index-1)%2 == 0
-    }
+    private val qualifiedTypes = setOf("id","string","color","dimen","bool","integer","plurals","array","layout","drawable","mipmap","font","menu","anim","animator","xml","raw","navigation")
     fun plan(workspace: File, source: String, cursor: Int, active: File?, newName: String): Plan {
         require(Regex("[a-zA-Z_][a-zA-Z0-9_.]*").matches(newName)) { "Invalid resource identifier" }
         val selectionProtected = protectedXml(source)
@@ -25,6 +19,8 @@ object XmlResourceRename {
         val selectedNamespace = selected.groupValues[2].removePrefix("*")
         val type = selected.groupValues[3]
         val old = selected.groupValues[4]
+        val selectedIdDeclaration = type == "id" && selected.groupValues[1] == "@+"
+        require(!selectedIdDeclaration || selectedNamespace.isEmpty()) { "ID declarations cannot be namespace-qualified" }
         require(selectedNamespace != "android") { "Android framework resources cannot be renamed" }
         require(selectedNamespace.isEmpty() || type in qualifiedTypes) {
             "This qualified resource type requires additional semantic resolution"
@@ -55,8 +51,11 @@ object XmlResourceRename {
             val index = ResourceOwnershipIndex.build(it)
             val consumer = it.owner(requireNotNull(active)) ?: error("Active module is not indexed")
             val resolver = ResourceVisibility.Resolver(it,index,ResourceVisibility.Mode.NON_TRANSITIVE)
-            val resolution = if (selectedNamespace.isEmpty()) resolver.xml(consumer.path,type,old)
-                else resolver.xmlQualified(consumer.path,selectedNamespace,type,old)
+            val resolution = when {
+                selectedIdDeclaration -> resolver.localDeclaration(consumer.path,type,old)
+                selectedNamespace.isEmpty() -> resolver.xml(consumer.path,type,old)
+                else -> resolver.xmlQualified(consumer.path,selectedNamespace,type,old)
+            }
             val owner = (resolution as? ResourceVisibility.Resolution.Owned)?.module
                 ?: error("Resource ownership is unknown or ambiguous")
             require(resolver.collisionCandidates(owner,type,newName).isEmpty()) { "Resource rename would introduce a collision" }
@@ -129,6 +128,15 @@ object XmlResourceRename {
                 }
                 ResourceVisibility.Resolution.Unknown -> error("Resource ownership or visibility is unresolved: "+context)
             }
+        fun idDeclarationTarget(file: File, namespace: String): Boolean {
+            require(namespace.isEmpty()) { "ID declarations cannot be namespace-qualified: "+file.name }
+            if (graph == null) return true
+            val consumer = graph.owner(file) ?: error("Source module not indexed: "+file.name)
+            val target = targetsSelected(requireNotNull(xmlResolver).localDeclaration(consumer.path,"id",old),
+                "ID declaration in "+file.name)
+            if (target) require(ownsDeclaration(file)) { "Unindexed ID declaration requires manual review: "+file.name }
+            return target
+        }
         fun xmlTarget(file: File, namespace: String): Boolean {
             if (namespace == "android") return false
             if (namespace.isNotEmpty()) require(type in qualifiedTypes) {
@@ -209,10 +217,15 @@ object XmlResourceRename {
             var after = resourceReference.replace(before) { match ->
                 val namespace = match.groupValues[2].removePrefix("*")
                 if (match.groupValues[3] != type || match.groupValues[4] != old ||
-                    !isReference(before,match,protected) || !xmlTarget(file,namespace)) match.value
+                    !isReference(before,match,protected)) match.value
                 else {
-                    if (type == "id" && match.value.startsWith("@+")) declaration = true
-                    match.value.removeSuffix(old)+newName
+                    val idDeclaration = type == "id" && match.groupValues[1] == "@+"
+                    val target = if (idDeclaration) idDeclarationTarget(file,namespace) else xmlTarget(file,namespace)
+                    if (!target) match.value
+                    else {
+                        if (idDeclaration) declaration = true
+                        match.value.removeSuffix(old)+newName
+                    }
                 }
             }
             if (type == "attr") {
