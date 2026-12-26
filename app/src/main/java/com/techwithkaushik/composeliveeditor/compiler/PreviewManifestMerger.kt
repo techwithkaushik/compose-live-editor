@@ -1,6 +1,7 @@
 package com.techwithkaushik.composeliveeditor.compiler
 
 import com.android.manifmerger.ManifestMerger2
+import com.android.manifmerger.ManifestSystemProperty
 import com.android.manifmerger.MergingReport
 import com.android.utils.ILogger
 import java.io.File
@@ -32,8 +33,8 @@ class PreviewManifestMerger {
             override fun verbose(msgFormat: String, vararg args: Any?) = record(msgFormat, args)
         }
         val merger = ManifestMerger2.newMerger(main, logger, ManifestMerger2.MergeType.APPLICATION)
-            .setOverride(ManifestMerger2.SystemProperty.MIN_SDK_VERSION, minSdk.toString())
-            .setOverride(ManifestMerger2.SystemProperty.TARGET_SDK_VERSION, targetSdk.toString())
+            .setOverride(ManifestSystemProperty.MIN_SDK_VERSION, minSdk.toString())
+            .setOverride(ManifestSystemProperty.TARGET_SDK_VERSION, targetSdk.toString())
         libraries.forEach { merger.addLibraryManifest(it) }
         placeholders.forEach { (key, value) -> merger.setPlaceHolderValue(key, value) }
         val report = merger.merge()
