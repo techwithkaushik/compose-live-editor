@@ -46,6 +46,7 @@ object XmlResourceRename {
         }
         var codeResolvers = emptyList<ResourceVisibility.Resolver>()
         var resourceOwner: String? = null
+        var ownerDeclarations = emptySet<File>()
         var xmlResolver: ResourceVisibility.Resolver? = null
         val affected = graph?.let {
             require(type in qualifiedTypes) {
@@ -58,9 +59,11 @@ object XmlResourceRename {
                 else resolver.xmlQualified(consumer.path,selectedNamespace,type,old)
             val owner = (resolution as? ResourceVisibility.Resolution.Owned)?.module
                 ?: error("Resource ownership is unknown or ambiguous")
-            require(index.owners(type,old) == setOf(owner)) { "Resource has multiple module owners" }
             require(resolver.collisionCandidates(owner,type,newName).isEmpty()) { "Resource rename would introduce a collision" }
             resourceOwner = owner
+            ownerDeclarations = index.declarations[ResourceOwnershipIndex.Key(type,old)].orEmpty()
+                .filter { it.module == owner }.map { it.file.canonicalFile }.toSet()
+            require(ownerDeclarations.isNotEmpty()) { "Selected resource has no indexed declarations" }
             xmlResolver = resolver
             val properties = java.util.Properties()
             val config = File(workspace, "gradle.properties")
@@ -78,6 +81,8 @@ object XmlResourceRename {
             resolver.affectedConsumers(owner)
         }
         fun inScope(file: File): Boolean = graph == null || graph.owner(file)?.path in affected.orEmpty()
+        fun ownsDeclaration(file: File): Boolean = graph == null ||
+            (graph.owner(file)?.path == resourceOwner && file.canonicalFile in ownerDeclarations)
         val root = workspaceRoot
         val changes = mutableListOf<Change>()
         val moves = mutableListOf<Move>()
@@ -88,11 +93,14 @@ object XmlResourceRename {
                 .onEnter { it.name !in setOf(".git", ".gradle", "build") && it.canonicalFile.toPath().startsWith(root) }
                 .filter { it.isFile && it.parentFile?.parentFile?.name == "res" && it.parentFile?.name?.substringBefore('-') == type }.take(12001).toList()
             require(candidates.size <= 12000) { "Resource scan limit exceeded" }
-            for (file in candidates.filter(::inScope)) {
+            for (file in candidates.filter { graph == null || graph.owner(it)?.path == resourceOwner }) {
                 require(file.canonicalFile.toPath().startsWith(root)) { "Unsafe resource path" }
                 val base = file.name.substringBefore('.')
                 require(base != newName) { "Target resource filename exists: " + file.name }
-                if (base == old) moves.add(Move(file, File(file.parentFile, newName + file.name.removePrefix(old))))
+                if (base == old) {
+                    require(ownsDeclaration(file)) { "Unindexed resource file requires manual review: "+file.name }
+                    moves.add(Move(file, File(file.parentFile, newName + file.name.removePrefix(old))))
+                }
             }
         }
         var declaration = moves.isNotEmpty()
@@ -112,18 +120,31 @@ object XmlResourceRename {
         if (selectedNamespace.isNotEmpty()) require(selectedNamespace == targetNamespace) {
             "Selected resource namespace is not the indexed owner"
         }
-        fun qualifiedTarget(file: File, namespace: String): Boolean {
-            if (namespace == "android") return false
-            require(type in qualifiedTypes) { "Qualified resource type requires manual review: "+file.name }
-            require(namespace == targetNamespace) { "Unknown or unrelated resource namespace requires manual review: "+namespace+" in "+file.name }
-            if (graph != null) {
-                val consumer = graph.owner(file) ?: error("Source module not indexed: "+file.name)
-                require(xmlResolver?.xmlQualified(consumer.path,namespace,type,old) ==
-                    ResourceVisibility.Resolution.Owned(requireNotNull(resourceOwner))) {
-                    "Qualified resource owner is not visible or ambiguous: "+namespace+" in "+file.name
+        fun targetsSelected(resolution: ResourceVisibility.Resolution, context: String): Boolean =
+            when (resolution) {
+                is ResourceVisibility.Resolution.Owned -> resolution.module == resourceOwner
+                is ResourceVisibility.Resolution.Ambiguous -> {
+                    require(requireNotNull(resourceOwner) !in resolution.modules) { "Ambiguous resource reference requires manual review: "+context }
+                    false
                 }
+                ResourceVisibility.Resolution.Unknown -> error("Resource ownership or visibility is unresolved: "+context)
             }
-            return true
+        fun xmlTarget(file: File, namespace: String): Boolean {
+            if (namespace == "android") return false
+            if (namespace.isNotEmpty()) require(type in qualifiedTypes) {
+                "Qualified resource type requires manual review: "+file.name
+            }
+            if (graph == null) {
+                require(namespace.isEmpty() || namespace == targetNamespace) {
+                    "Unknown resource namespace requires manual review: "+namespace+" in "+file.name
+                }
+                return true
+            }
+            val consumer = graph.owner(file) ?: error("Source module not indexed: "+file.name)
+            val resolver = requireNotNull(xmlResolver)
+            val resolution = if (namespace.isEmpty()) resolver.xml(consumer.path,type,old)
+                else resolver.xmlQualified(consumer.path,namespace,type,old)
+            return targetsSelected(resolution, (namespace.ifEmpty { consumer.path })+" in "+file.name)
         }
         val styleableOwners = if (type == "attr") files.filter {
             it.extension == "xml" && it.parentFile?.name?.substringBefore('-') == "values" &&
@@ -149,10 +170,11 @@ object XmlResourceRename {
                                 "Unknown or ambiguous R namespace: "+namespace+" in "+file.name
                             }
                             val resolutions = codeResolvers.map { it.code(consumer.path,namespace,type,old) }
-                            require(resolutions.all { it == ResourceVisibility.Resolution.Owned(requireNotNull(resourceOwner)) }) {
-                                "R visibility is unresolved or differs by R class mode: "+namespace+" in "+file.name
+                            val targets = resolutions.map { targetsSelected(it,namespace+" in "+file.name) }.toSet()
+                            require(targets.size == 1) {
+                                "R visibility differs by R class mode: "+namespace+" in "+file.name
                             }
-                            true
+                            targets.single()
                         }
                     }
                     if (rewritten != before) changes.add(Change(file,before,rewritten))
@@ -180,16 +202,7 @@ object XmlResourceRename {
             val references = resourceReference.findAll(before).filter {
                 it.groupValues[3] == type && isReference(before,it,protected)
             }.toList()
-            if (!inScope(file)) {
-                for (reference in references.filter { it.groupValues[4] == old }) {
-                    val namespace = reference.groupValues[2].removePrefix("*")
-                    require(namespace.isNotEmpty() && !qualifiedTarget(file,namespace)) {
-                        "Reference outside indexed consumer modules: "+file.name
-                    }
-                }
-                continue
-            }
-            require(references.none {
+            if (inScope(file)) require(references.none {
                 it.groupValues[4] == newName &&
                     (it.groupValues[2].isEmpty() || it.groupValues[2].removePrefix("*") == targetNamespace)
             }) { "Target resource already exists or is referenced: "+file.name }
@@ -197,7 +210,7 @@ object XmlResourceRename {
             var after = resourceReference.replace(before) { match ->
                 val namespace = match.groupValues[2].removePrefix("*")
                 if (match.groupValues[3] != type || match.groupValues[4] != old ||
-                    !isReference(before,match,protected) || namespace.isNotEmpty() && !qualifiedTarget(file,namespace)) match.value
+                    !isReference(before,match,protected) || !xmlTarget(file,namespace)) match.value
                 else {
                     if (type == "id" && match.value.startsWith("@+")) declaration = true
                     match.value.removeSuffix(old)+newName
@@ -224,7 +237,8 @@ object XmlResourceRename {
                     }
                 }
             }
-            if (type != "id" && file.parentFile?.name?.substringBefore('-') == "values" && file.parentFile?.parentFile?.name == "res") {
+            if (type != "id" && (graph == null || graph.owner(file)?.path == resourceOwner) &&
+                file.parentFile?.name?.substringBefore('-') == "values" && file.parentFile?.parentFile?.name == "res") {
                 if (type == "style") {
                     val child = Regex("""<style\b[^<>]*\bname\s*=\s*["']"""+Regex.escape(old)+"""\.[^"']+["']""")
                     require(!child.containsMatchIn(before)) { "Implicit child style inheritance requires manual review: "+file.name }
@@ -239,6 +253,11 @@ object XmlResourceRename {
                         "Changing implicit style parent requires manual review"
                     }
                 }
+                val publicSymbol = Regex("""<(?:public|java-symbol|add-resource)\b[^<>]*\bname\s*=\s*["']"""+
+                    Regex.escape(old)+"""["'][^<>]*>""")
+                require(publicSymbol.findAll(before).none { match -> protected.none { match.range.first in it } }) {
+                    "Public resource symbol metadata requires manual review: "+file.name
+                }
                 val declarationTag = if (type == "array") "(?:array|string-array|integer-array)" else type
                 val declarationPattern = Regex("""(<"""+declarationTag+"""\b[^<>]*?\bname\s*=\s*["'])"""+Regex.escape(old)+"""(["'])""")
                 val collision = Regex("""<"""+declarationTag+"""\b[^<>]*?\bname\s*=\s*["']"""+Regex.escape(newName)+"""["']""")
@@ -248,7 +267,11 @@ object XmlResourceRename {
                     val prefix = after.substring(0, match.range.first)
                     if (prefix.lastIndexOf("<!--") > prefix.lastIndexOf("-->") ||
                         prefix.lastIndexOf("<![CDATA[") > prefix.lastIndexOf("]]>")) match.value
-                    else { declaration = true; match.groupValues[1]+newName+match.groupValues[2] }
+                    else {
+                        require(ownsDeclaration(file)) { "Unindexed resource declaration requires manual review: "+file.name }
+                        declaration = true
+                        match.groupValues[1]+newName+match.groupValues[2]
+                    }
                 }
             }
             if (after != before) changes.add(Change(file,before,after))
