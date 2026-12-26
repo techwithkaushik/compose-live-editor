@@ -2,7 +2,13 @@ package com.techwithkaushik.composeliveeditor.editor
 
 object XmlAttributeRename {
     // Preserve lexical XML formatting; only edit attributes in unambiguous res-auto scopes.
-    fun rewrite(source: String, old: String, replacement: String): String {
+    fun rewrite(source: String, old: String, replacement: String): String =
+        rewriteScoped(source,old,replacement) { namespace ->
+            require(namespace.isEmpty()) { "Package-specific attribute namespace requires manual review: "+namespace }
+            true
+        }
+
+    fun rewriteScoped(source: String, old: String, replacement: String, resolvesToTarget: (String) -> Boolean): String {
         val tokens = Regex("""<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?]]>|<\?[\s\S]*?\?>|</?[\w:.-]+(?:[^<>"']|"[^"]*"|'[^']*')*>""")
         val attribute = Regex("""\s+([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
         val scopes = mutableListOf<Map<String,String>>(emptyMap())
@@ -27,15 +33,24 @@ object XmlAttributeRename {
                     if (name.startsWith("xmlns:") || ':' !in name || name.substringAfter(':') != old) continue
                     val uri = scope[name.substringBefore(':')]
                     require(uri != null) { "Unbound XML namespace: "+name }
-                    if (uri == "http://schemas.android.com/apk/res-auto") {
-                        require(attrs.none { it.groupValues[1].substringAfter(':') == replacement &&
-                            scope[it.groupValues[1].substringBefore(':')] == uri }) { "Attribute collision in XML tag" }
-                        val range = attr.groups[1]!!.range
-                        edits.add((range.last-old.length+1)..range.last)
-                    } else if (uri.startsWith("http://schemas.android.com/apk/res/") &&
-                        uri != "http://schemas.android.com/apk/res/android") {
-                        error("Package-specific attribute namespace requires manual review: "+uri)
+                    val namespace = when {
+                        uri == "http://schemas.android.com/apk/res-auto" -> ""
+                        uri == "http://schemas.android.com/apk/res/android" -> continue
+                        uri.startsWith("http://schemas.android.com/apk/res/") -> uri.substringAfterLast('/')
+                        else -> continue
                     }
+                    if (!resolvesToTarget(namespace)) continue
+                    require(attrs.none {
+                        val candidate = it.groupValues[1]
+                        val candidateUri = scope[candidate.substringBefore(':')]
+                        candidate.substringAfter(':') == replacement && candidateUri != null &&
+                            (candidateUri == uri || candidateUri == "http://schemas.android.com/apk/res-auto" ||
+                                candidateUri.startsWith("http://schemas.android.com/apk/res/") &&
+                                candidateUri != "http://schemas.android.com/apk/res/android" &&
+                                resolvesToTarget(candidateUri.substringAfterLast('/')))
+                    }) { "Attribute collision in XML tag" }
+                    val range = attr.groups[1]!!.range
+                    edits.add((range.last-old.length+1)..range.last)
                 }
                 if (!tag.endsWith("/>")) scopes.add(scope)
                 var result = tag
