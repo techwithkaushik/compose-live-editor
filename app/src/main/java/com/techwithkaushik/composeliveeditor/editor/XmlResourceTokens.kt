@@ -3,6 +3,7 @@ package com.techwithkaushik.composeliveeditor.editor
 /** Shared lexical reference scanner for resource indexing and refactoring. */
 internal object XmlResourceTokens {
     val resourceReference = Regex("""(@\+?|\?)(?:([*]?[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*):)?(id|attr|string|color|dimen|bool|integer|plurals|array|style|layout|drawable|mipmap|font|menu|anim|animator|xml|raw|navigation)/([A-Za-z_][A-Za-z0-9_.]*)(?![\w.])""")
+    val shorthandTheme = Regex("""(?<![^"'\s>])(\?)(?:([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*):)?([A-Za-z_]\w*)(?=["'\s<]|$)""")
     fun protectedXml(source: String) = Regex("""<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?]]>|<\?[\s\S]*?\?>""").findAll(source).map { it.range }.toList()
     fun isReference(source: String, match: MatchResult, protected: List<IntRange>): Boolean {
         if (protected.any { match.range.first in it }) return false
