@@ -33,6 +33,16 @@ object ResourceVisibility {
         }
         fun xml(module: String, type: String, name: String): Resolution =
             resolveOwners(type,name,reachable(module))
+        // A package-qualified XML reference selects a declaration in that namespace,
+        // not the merged or transitive R class of the consuming module.
+        fun xmlQualified(consumer: String, namespace: String, type: String, name: String): Resolution {
+            val candidates = graph.modules.values.filter { it.namespace == namespace }
+            if (candidates.isEmpty()) return Resolution.Unknown
+            if (candidates.size != 1) return Resolution.Ambiguous(candidates.map { it.path }.toSet())
+            val owner = candidates.single().path
+            if (owner !in reachable(consumer)) return Resolution.Unknown
+            return resolveOwners(type,name,setOf(owner))
+        }
         fun code(consumer: String, rNamespace: String, type: String, name: String): Resolution {
             val accessible = reachable(consumer)
             val candidates = graph.modules.values.filter { it.namespace == rNamespace && it.path in accessible }
