@@ -108,6 +108,9 @@ android {
     }
     packaging {
         resources {
+            // Compiler and stdlib are aligned to the same Kotlin version.
+            // Built-ins are binary metadata: keep one copy, never concatenate.
+            pickFirsts += "kotlin/**/*.kotlin_builtins"
             // Several embedded JVM tooling libraries ship the same legal-notice paths.
             // Merge their contents rather than dropping licenses or executable resources.
             merges += setOf(
@@ -143,7 +146,8 @@ dependencies {
     implementation("com.android.tools.build:manifest-merger:31.13.2")
     // Manifest merger exposes ILogger from common; its runtime dependency alone is not on the compile classpath.
     implementation("com.android.tools:common:31.13.2")
-    implementation("org.jetbrains.kotlin:kotlin-compiler-embeddable:2.2.21")
+    implementation("org.jetbrains.kotlin:kotlin-compiler-embeddable:${libs.versions.kotlin.get()}")
+    implementation("org.jetbrains.kotlin:kotlin-stdlib:${libs.versions.kotlin.get()}")
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.ktx)
