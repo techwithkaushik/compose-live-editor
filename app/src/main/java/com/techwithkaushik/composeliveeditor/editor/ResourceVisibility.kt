@@ -31,6 +31,8 @@ object ResourceVisibility {
                 else -> Resolution.Ambiguous(owners)
             }
         }
+        fun localDeclaration(module: String, type: String, name: String): Resolution =
+            resolveOwners(type,name,setOf(module))
         fun xml(module: String, type: String, name: String): Resolution =
             resolveOwners(type,name,reachable(module))
         // A package-qualified XML reference selects a declaration in that namespace,
