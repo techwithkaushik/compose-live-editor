@@ -127,6 +127,8 @@ dependencies {
     implementation("com.android.tools:r8:8.13.17")
     implementation("org.eclipse.jdt:ecj:3.38.0")
     implementation("com.android.tools.build:manifest-merger:31.13.2")
+    // Manifest merger exposes ILogger from common; its runtime dependency alone is not on the compile classpath.
+    implementation("com.android.tools:common:31.13.2")
     implementation("org.jetbrains.kotlin:kotlin-compiler-embeddable:2.2.21")
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
