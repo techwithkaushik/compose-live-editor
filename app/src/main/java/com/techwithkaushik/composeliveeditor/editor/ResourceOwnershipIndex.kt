@@ -13,6 +13,7 @@ object ResourceOwnershipIndex {
     }
     fun build(graph: ResourceModuleIndex.Graph): Index {
         val result = linkedMapOf<Key,MutableList<Declaration>>()
+        val bareMembers = linkedMapOf<String,MutableList<Declaration>>()
         var count = 0
         for (module in graph.modules.values) {
             val src = File(module.directory,"src")
@@ -35,11 +36,29 @@ object ResourceOwnershipIndex {
                         if (type != "raw") XmlResourceTokens.declaredIds(raw).forEach { add("id",it) }
                         if (type != "values") continue
                         for (symbol in ValueResourceSymbols.scan(raw)) {
-                            if (symbol.kind == ValueResourceSymbols.Kind.DECLARATION) add(symbol.type,symbol.name)
+                            if (symbol.kind == ValueResourceSymbols.Kind.DECLARATION) {
+                                add(symbol.type,symbol.name)
+                                if (symbol.type == "styleable") add("styleable",symbol.name.replace('.', '_'))
+                            }
+                            if (symbol.kind == ValueResourceSymbols.Kind.STYLEABLE_MEMBER) {
+                                if (':' !in symbol.name && symbol.name.matches(Regex("[A-Za-z_][A-Za-z0-9_]*"))) {
+                                    if (symbol.explicitAttribute) add("attr",symbol.name)
+                                    else bareMembers.getOrPut(symbol.name) { mutableListOf() }.add(declaration)
+                                }
+                                ValueResourceSymbols.generatedField(symbol)?.let { add("styleable",it) }
+                            }
                         }
                     }
                 }
             }
+        }
+        // A format-less styleable member has no independent ownership when it
+        // refers to an explicit attribute. Infer ownership only if the entire
+        // indexed workspace has one possible declaring module and no explicit attr.
+        for ((name,declarations) in bareMembers) {
+            val key = Key("attr",name)
+            if (key !in result && declarations.map { it.module }.distinct().size == 1)
+                result[key] = declarations
         }
         return Index(result.mapValues { it.value.distinct() })
     }
