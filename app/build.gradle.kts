@@ -123,7 +123,13 @@ android {
 kotlin {
     jvmToolchain(17)
 }
+// Both activation 1.x artifacts contain the same javax.activation API classes.
+// Keep the full implementation and exclude the redundant API-only JAR.
+configurations.configureEach {
+    exclude(group = "jakarta.activation", module = "jakarta.activation-api")
+}
 dependencies {
+    implementation("com.sun.activation:javax.activation:1.2.0")
     implementation("com.android.tools:r8:8.13.17")
     implementation("org.eclipse.jdt:ecj:3.38.0")
     implementation("com.android.tools.build:manifest-merger:31.13.2")
