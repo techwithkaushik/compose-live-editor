@@ -32,8 +32,7 @@ object ResourceOwnershipIndex {
                         if (file.extension != "xml") continue
                         require(file.length() <= 2*1024*1024) { "Resource XML exceeds index limit" }
                         val raw = file.readText()
-                        val xml = raw.replace(Regex("""<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?]]>"""), "")
-                        Regex("""@\+id/([A-Za-z_]\w*)""").findAll(xml).forEach { add("id",it.groupValues[1]) }
+                        if (type != "raw") XmlResourceTokens.declaredIds(raw).forEach { add("id",it) }
                         if (type != "values") continue
                         for (symbol in ValueResourceSymbols.scan(raw)) {
                             if (symbol.kind == ValueResourceSymbols.Kind.DECLARATION) add(symbol.type,symbol.name)
