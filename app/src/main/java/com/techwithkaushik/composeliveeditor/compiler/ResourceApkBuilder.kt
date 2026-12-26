@@ -50,7 +50,7 @@ class ResourceApkBuilder(
                     it.coordinate.group == "org.jetbrains.kotlin" && it.coordinate.artifact == "kotlin-stdlib"
                 }) {
                 roots.add(MavenDependencyResolver.Dependency(
-                    MavenArtifactCache.Coordinate("org.jetbrains.kotlin", "kotlin-stdlib", "2.2.21")
+                    MavenArtifactCache.Coordinate("org.jetbrains.kotlin", "kotlin-stdlib", "2.3.10")
                 ))
             }
             val libraries = dependencies.prepare(
