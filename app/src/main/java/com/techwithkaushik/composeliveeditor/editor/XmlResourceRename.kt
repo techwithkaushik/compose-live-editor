@@ -206,7 +206,6 @@ object XmlResourceRename {
                 it.groupValues[4] == newName &&
                     (it.groupValues[2].isEmpty() || it.groupValues[2].removePrefix("*") == targetNamespace)
             }) { "Target resource already exists or is referenced: "+file.name }
-            if (type == "id") require(!Regex("""<item\b[^>]*\btype\s*=\s*["']id["'][^>]*>""").containsMatchIn(before)) { "Explicit ID declarations require manual review" }
             var after = resourceReference.replace(before) { match ->
                 val namespace = match.groupValues[2].removePrefix("*")
                 if (match.groupValues[3] != type || match.groupValues[4] != old ||
@@ -220,24 +219,9 @@ object XmlResourceRename {
                 val shorthand = Regex("""\?"""+Regex.escape(old)+"""(?=["'\s<])""")
                 require(!shorthand.containsMatchIn(before)) { "Shorthand theme references require manual review: "+file.name }
                 after = XmlAttributeRename.rewrite(after, old, newName)
-                if (file.parentFile?.name?.substringBefore('-') == "values" && file.parentFile?.parentFile?.name == "res") {
-                    val item = Regex("""(<item\b[^<>]*?\bname\s*=\s*["'])"""+Regex.escape(old)+"""(["'])""")
-                    val collision = Regex("""<item\b[^<>]*\bname\s*=\s*["']"""+Regex.escape(newName)+"""["']""")
-                    require(!item.containsMatchIn(after) || !collision.containsMatchIn(after)) { "Style item collision: "+file.name }
-                    after = item.replace(after) { match ->
-                        val prefix = after.substring(0, match.range.first)
-                        if (prefix.lastIndexOf("<!--") > prefix.lastIndexOf("-->") ||
-                            prefix.lastIndexOf("<![CDATA[") > prefix.lastIndexOf("]]>")) match.value
-                        else {
-                            require(prefix.lastIndexOf("<style ") > prefix.lastIndexOf("</style>")) {
-                                "Non-style item requires manual review: "+file.name
-                            }
-                            match.groupValues[1]+newName+match.groupValues[2]
-                        }
-                    }
-                }
+
             }
-            if (type != "id" && (graph == null || graph.owner(file)?.path == resourceOwner) &&
+            if ((graph == null || graph.owner(file)?.path == resourceOwner) &&
                 file.parentFile?.name?.substringBefore('-') == "values" && file.parentFile?.parentFile?.name == "res") {
                 if (type == "style") {
                     val child = Regex("""<style\b[^<>]*\bname\s*=\s*["']"""+Regex.escape(old)+"""\.[^"']+["']""")
@@ -253,25 +237,14 @@ object XmlResourceRename {
                         "Changing implicit style parent requires manual review"
                     }
                 }
-                val publicSymbol = Regex("""<(?:public|java-symbol|add-resource)\b[^<>]*\bname\s*=\s*["']"""+
-                    Regex.escape(old)+"""["'][^<>]*>""")
-                require(publicSymbol.findAll(before).none { match -> protected.none { match.range.first in it } }) {
-                    "Public resource symbol metadata requires manual review: "+file.name
-                }
-                val declarationTag = if (type == "array") "(?:array|string-array|integer-array)" else type
-                val declarationPattern = Regex("""(<"""+declarationTag+"""\b[^<>]*?\bname\s*=\s*["'])"""+Regex.escape(old)+"""(["'])""")
-                val collision = Regex("""<"""+declarationTag+"""\b[^<>]*?\bname\s*=\s*["']"""+Regex.escape(newName)+"""["']""")
-                require(!collision.containsMatchIn(before)) { "Target resource already declared: "+file.name }
-                require(!Regex("""<item\b[^<>]*\btype\s*=\s*["']"""+type+"""["']""").containsMatchIn(before)) { "Generic item declarations require manual review" }
-                after = declarationPattern.replace(after) { match ->
-                    val prefix = after.substring(0, match.range.first)
-                    if (prefix.lastIndexOf("<!--") > prefix.lastIndexOf("-->") ||
-                        prefix.lastIndexOf("<![CDATA[") > prefix.lastIndexOf("]]>")) match.value
-                    else {
+                val symbols = ValueResourceSymbols.scan(after).filter { it.type == type }
+                require(symbols.none { it.name == newName }) { "Target resource or symbol already exists: "+file.name }
+                for (symbol in symbols.filter { it.name == old }.sortedByDescending { it.nameRange.first }) {
+                    if (symbol.kind == ValueResourceSymbols.Kind.DECLARATION) {
                         require(ownsDeclaration(file)) { "Unindexed resource declaration requires manual review: "+file.name }
                         declaration = true
-                        match.groupValues[1]+newName+match.groupValues[2]
                     }
+                    after = after.replaceRange(symbol.nameRange,newName)
                 }
             }
             if (after != before) changes.add(Change(file,before,after))
