@@ -52,4 +52,106 @@ object ResourceCodeRename {
         for (range in edits.distinct().sortedByDescending { it.first }) result = result.replaceRange(range, newField)
         return result
     }
+
+    /**
+     * Rewrite references only when the caller resolves their generated R namespace
+     * to the selected resource. Unknown namespaces must be rejected by the resolver.
+     */
+    fun rewriteScoped(
+        source: String,
+        type: String,
+        old: String,
+        replacement: String,
+        resolvesToTarget: (String) -> Boolean
+    ): String {
+        val oldField = old.replace('.', '_')
+        val newField = replacement.replace('.', '_')
+        val fieldToken = Regex("""\b"""+Regex.escape(oldField)+"""\b""")
+        if (!fieldToken.containsMatchIn(source) && !source.contains("\\u")) return source
+        require(!source.contains("\"\"\"") && !source.contains("\\u") && !source.contains('\u0060')) {
+            "Raw strings, Unicode escapes or escaped identifiers require manual review"
+        }
+        val protected = Regex("""//[^\r\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'""")
+        val matches = protected.findAll(source).toList()
+        require(matches.none { it.value.startsWith("/*") && it.value.drop(2).contains("/*") }) {
+            "Nested comments require manual review"
+        }
+        require(matches.none { it.value.startsWith("\"") && it.value.contains('$') && fieldToken.containsMatchIn(it.value) }) {
+            "Resource references in string templates require manual review"
+        }
+        val masked = StringBuilder(source)
+        for (match in matches) for (i in match.range) {
+            if (masked[i] != '\n' && masked[i] != '\r') masked.setCharAt(i, ' ')
+        }
+        val code = masked.toString()
+        if (!fieldToken.containsMatchIn(code)) return source
+        val imports = Regex("""(?m)^[ \t]*import[ \t]+(?:static[ \t]+)?([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*(?:\.\*)?)(?:[ \t]+as[ \t]+(\w+))?[ \t]*;?[ \t]*\r?$""")
+            .findAll(code).toList()
+        val pkg = Regex("""(?m)^\s*package\s+([\w.]+)""").find(code)?.groupValues?.get(1)
+        require(Regex("""\bimport\b""").findAll(code).all { keyword -> imports.any { keyword.range.first in it.range } }) {
+            "Unsupported import syntax requires manual review"
+        }
+        val bindings = mutableMapOf<String, String>()
+        val edits = mutableListOf<IntRange>()
+        for (entry in imports) {
+            val path = entry.groupValues[1]
+            val alias = entry.groupValues[2]
+            require(alias != "R" || path.endsWith(".R")) { "Shadowed R import requires manual review" }
+            if (path.endsWith(".R")) {
+                val name = alias.ifEmpty { "R" }
+                val namespace = path.removeSuffix(".R")
+                require(bindings[name] == null || bindings[name] == namespace) { "Ambiguous R import: "+name }
+                bindings[name] = namespace
+            }
+            val prefix = ".R."+type
+            if (path.endsWith(prefix) || path.endsWith(".R.*") || path.endsWith(prefix+".*")) {
+                require(path.startsWith("android.R.")) { "Resource type or wildcard imports require manual review" }
+            }
+            val suffix = prefix+"."+oldField
+            if (!path.endsWith(suffix)) continue
+            val namespace = path.removeSuffix(suffix)
+            if (!resolvesToTarget(namespace)) continue
+            if (alias.isEmpty()) {
+                val outsideImports = Regex("""(?<![\w.])"""+Regex.escape(oldField)+"""(?!\w)""").findAll(code)
+                require(outsideImports.none { match -> imports.none { match.range.first in it.range } }) {
+                    "Unqualified resource usages require semantic resolution"
+                }
+                require(imports.none { it != entry && (it.groupValues[2] == newField ||
+                    it.groupValues[2].isEmpty() && it.groupValues[1].substringAfterLast('.') == newField) }) {
+                    "Resource import name collision"
+                }
+            }
+            val range = entry.groups[1]!!.range
+            edits.add((range.last-oldField.length+1)..range.last)
+        }
+        require(imports.none { entry -> entry.groupValues[2] in bindings && !entry.groupValues[1].endsWith(".R") }) {
+            "Conflicting resource aliases require manual review"
+        }
+        val names = (setOf("R") + bindings.keys).joinToString("|") { Regex.escape(it) }
+        val pattern = Regex("""(?<![\w.])((?:[A-Za-z_]\w*\s*\.\s*)*(?:"""+names+"""))\s*\.\s*"""+
+            Regex.escape(type)+"""\s*\.\s*("""+Regex.escape(oldField)+""")(?!\w)""")
+        for (match in pattern.findAll(code)) {
+            val owner = match.groupValues[1].replace(Regex("""\s+"""), "")
+            val namespace = when {
+                owner in bindings -> bindings.getValue(owner)
+                owner == "R" -> pkg ?: error("Unresolved R owner requires manual review")
+                owner.endsWith(".R") -> owner.removeSuffix(".R")
+                else -> error("Unresolved resource alias requires manual review")
+            }
+            if (!resolvesToTarget(namespace)) continue
+            if (!owner.contains('.')) {
+                val name = Regex.escape(owner)
+                require(!Regex("""\b(?:class|object|interface|val|var|fun|typealias)\s+"""+name+"""\b|\b"""+name+"""\s*:|\b\w+\s+"""+name+"""\s*[,)=;]""").containsMatchIn(code)) {
+                    "Shadowed resource symbol requires manual review: "+owner
+                }
+            }
+            require(matches.none { it.range.first <= match.range.last && it.range.last >= match.range.first }) {
+                "Interleaved comments require manual review"
+            }
+            edits.add(match.groups[2]!!.range)
+        }
+        var result = source
+        for (range in edits.distinct().sortedByDescending { it.first }) result = result.replaceRange(range,newField)
+        return result
+    }
 }
