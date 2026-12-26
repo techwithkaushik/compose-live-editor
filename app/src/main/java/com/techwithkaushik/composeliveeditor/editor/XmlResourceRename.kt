@@ -26,7 +26,15 @@ object XmlResourceRename {
             .filter { it.isFile && it.name == "AndroidManifest.xml" && it.parentFile.resolve("res").isDirectory }
             .map { it.parentFile.canonicalFile }.distinct().take(2).toList()
         require(moduleRoots.size <= 1 || moduleMain != null) { "Select a resource inside an Android module" }
-        val graph = if (moduleRoots.size > 1) ResourceModuleIndex.discover(workspace) else null
+        val hasSettings = listOf("settings.gradle.kts","settings.gradle").any { File(workspace,it).isFile }
+        val indexed = if (moduleRoots.size > 1 || hasSettings) ResourceModuleIndex.discover(workspace) else null
+        val graph = indexed?.takeIf { candidate ->
+            moduleRoots.size > 1 || candidate.modules.values.count {
+                it.namespace != null || File(it.directory,"src").isDirectory
+            } > 1
+        }
+        var codeResolvers = emptyList<ResourceVisibility.Resolver>()
+        var resourceOwner: String? = null
         val affected = graph?.let {
             require(type in setOf("string","color","dimen","bool","integer","plurals","array","layout","drawable","mipmap","font","menu","anim","animator","xml","raw","navigation")) {
                 "This resource type requires additional cross-module semantic resolution"
@@ -38,6 +46,20 @@ object XmlResourceRename {
                 ?: error("Resource ownership is unknown or ambiguous")
             require(index.owners(type,old) == setOf(owner)) { "Resource has multiple module owners" }
             require(resolver.collisionCandidates(owner,type,newName).isEmpty()) { "Resource rename would introduce a collision" }
+            resourceOwner = owner
+            val properties = java.util.Properties()
+            val config = File(workspace, "gradle.properties")
+            if (config.isFile) {
+                require(config.length() <= 1024*1024) { "Gradle properties file too large" }
+                config.inputStream().use { stream -> properties.load(stream) }
+            }
+            val modes = when (properties.getProperty("android.nonTransitiveRClass")?.trim()) {
+                "true" -> listOf(ResourceVisibility.Mode.NON_TRANSITIVE)
+                "false" -> listOf(ResourceVisibility.Mode.TRANSITIVE)
+                null -> ResourceVisibility.Mode.values().toList()
+                else -> error("Unknown android.nonTransitiveRClass value")
+            }
+            codeResolvers = modes.map { mode -> ResourceVisibility.Resolver(it,index,mode) }
             resolver.affectedConsumers(owner)
         }
         fun inScope(file: File): Boolean = graph == null || graph.owner(file)?.path in affected.orEmpty()
@@ -87,11 +109,22 @@ object XmlResourceRename {
             require(file.canonicalFile.toPath().startsWith(root) && file.length() <= 2*1024*1024) { "Unsafe or oversized source file" }
             val before = if (file == active) source else file.readText()
             if (graph != null) {
-                // Until code symbol resolution is integrated, refuse potentially stale code references.
                 if (file.extension != "xml") {
-                    require(!Regex("""\b"""+Regex.escape(old.replace('.', '_'))+"""\b""").containsMatchIn(before)) {
-                        "Potential cross-module code reference requires semantic resolution: "+file.name
+                    val rewritten = ResourceCodeRename.rewriteScoped(before,type,old,newName) { namespace ->
+                        if (namespace == "android") false
+                        else {
+                            val consumer = graph.owner(file) ?: error("Source module not indexed: "+file.name)
+                            require(graph.modules.values.count { it.namespace == namespace } == 1) {
+                                "Unknown or ambiguous R namespace: "+namespace+" in "+file.name
+                            }
+                            val resolutions = codeResolvers.map { it.code(consumer.path,namespace,type,old) }
+                            require(resolutions.all { it == ResourceVisibility.Resolution.Owned(requireNotNull(resourceOwner)) }) {
+                                "R visibility is unresolved or differs by R class mode: "+namespace+" in "+file.name
+                            }
+                            true
+                        }
                     }
+                    if (rewritten != before) changes.add(Change(file,before,rewritten))
                     continue
                 }
                 val qualified = Regex("""[@?][\w.]+:"""+type+"""/"""+Regex.escape(old)+"""(?![\w.])""")
