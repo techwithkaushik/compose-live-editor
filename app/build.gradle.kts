@@ -110,7 +110,11 @@ android {
         resources {
             // Compiler and stdlib are aligned to the same Kotlin version.
             // Built-ins are binary metadata: keep one copy, never concatenate.
-            pickFirsts += "kotlin/**/*.kotlin_builtins"
+            pickFirsts += setOf(
+                "kotlin/*.kotlin_builtins",
+                "kotlin/**/*.kotlin_builtins",
+                "kotlin/kotlin.kotlin_builtins"
+            )
             // Several embedded JVM tooling libraries ship the same legal-notice paths.
             // Merge their contents rather than dropping licenses or executable resources.
             merges += setOf(
