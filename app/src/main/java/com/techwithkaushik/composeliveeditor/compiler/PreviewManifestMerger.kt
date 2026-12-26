@@ -33,8 +33,8 @@ class PreviewManifestMerger {
             override fun verbose(msgFormat: String, vararg args: Any?) = record(msgFormat, args)
         }
         val merger = ManifestMerger2.newMerger(main, logger, ManifestMerger2.MergeType.APPLICATION)
-            .setOverride(ManifestSystemProperty.MIN_SDK_VERSION, minSdk.toString())
-            .setOverride(ManifestSystemProperty.TARGET_SDK_VERSION, targetSdk.toString())
+            .setOverride(ManifestSystemProperty.UsesSdk.MIN_SDK_VERSION, minSdk.toString())
+            .setOverride(ManifestSystemProperty.UsesSdk.TARGET_SDK_VERSION, targetSdk.toString())
         libraries.forEach { merger.addLibraryManifest(it) }
         placeholders.forEach { (key, value) -> merger.setPlaceHolderValue(key, value) }
         val report = merger.merge()
