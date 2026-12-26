@@ -4,21 +4,24 @@ import java.io.File
 import com.techwithkaushik.composeliveeditor.editor.XmlResourceTokens.resourceReference
 import com.techwithkaushik.composeliveeditor.editor.XmlResourceTokens.protectedXml
 import com.techwithkaushik.composeliveeditor.editor.XmlResourceTokens.isReference
+import com.techwithkaushik.composeliveeditor.editor.XmlResourceTokens.shorthandTheme
 
 object XmlResourceRename {
     data class Change(val file: File, val before: String, val after: String)
     data class Move(val from: File, val to: File)
     data class Plan(val oldName: String, val newName: String, val changes: List<Change>, val moves: List<Move> = emptyList())
-    private val qualifiedTypes = setOf("id","string","color","dimen","bool","integer","plurals","array","layout","drawable","mipmap","font","menu","anim","animator","xml","raw","navigation")
+    private val qualifiedTypes = setOf("id","attr","style","string","color","dimen","bool","integer","plurals","array","layout","drawable","mipmap","font","menu","anim","animator","xml","raw","navigation")
     fun plan(workspace: File, source: String, cursor: Int, active: File?, newName: String): Plan {
         require(Regex("[a-zA-Z_][a-zA-Z0-9_.]*").matches(newName)) { "Invalid resource identifier" }
         val selectionProtected = protectedXml(source)
-        val selected = resourceReference.findAll(source)
+        val regular = resourceReference.findAll(source)
+            .firstOrNull { cursor in it.range.first..(it.range.last+1) && isReference(source,it,selectionProtected) }
+        val selected = regular ?: shorthandTheme.findAll(source)
             .firstOrNull { cursor in it.range.first..(it.range.last+1) && isReference(source,it,selectionProtected) }
             ?: error("Select a supported resource reference")
         val selectedNamespace = selected.groupValues[2].removePrefix("*")
-        val type = selected.groupValues[3]
-        val old = selected.groupValues[4]
+        val type = if (regular == null) "attr" else selected.groupValues[3]
+        val old = if (regular == null) selected.groupValues[3] else selected.groupValues[4]
         val selectedIdDeclaration = type == "id" && selected.groupValues[1] == "@+"
         require(!selectedIdDeclaration || selectedNamespace.isEmpty()) { "ID declarations cannot be namespace-qualified" }
         require(selectedNamespace != "android") { "Android framework resources cannot be renamed" }
@@ -58,6 +61,14 @@ object XmlResourceRename {
             }
             val owner = (resolution as? ResourceVisibility.Resolution.Owned)?.module
                 ?: error("Resource ownership is unknown or ambiguous")
+            if (type == "style") {
+                val visible = resolver.affectedConsumers(owner).flatMap { path -> resolver.reachable(path) }.toSet()
+                val normalized = setOf(old.replace('.', '_'),newName.replace('.', '_'))
+                require(index.declarations.none { (key,declarations) ->
+                    key.type == "style" && key.name != old && key.name.replace('.', '_') in normalized &&
+                        declarations.any { it.module in visible }
+                }) { "Generated R.style field collision" }
+            }
             require(resolver.collisionCandidates(owner,type,newName).isEmpty()) { "Resource rename would introduce a collision" }
             resourceOwner = owner
             ownerDeclarations = index.declarations[ResourceOwnershipIndex.Key(type,old)].orEmpty()
@@ -119,15 +130,17 @@ object XmlResourceRename {
         if (selectedNamespace.isNotEmpty()) require(selectedNamespace == targetNamespace) {
             "Selected resource namespace is not the indexed owner"
         }
-        fun targetsSelected(resolution: ResourceVisibility.Resolution, context: String): Boolean =
+        fun targetsModules(resolution: ResourceVisibility.Resolution, modules: Set<String>, context: String): Boolean =
             when (resolution) {
-                is ResourceVisibility.Resolution.Owned -> resolution.module == resourceOwner
+                is ResourceVisibility.Resolution.Owned -> resolution.module in modules
                 is ResourceVisibility.Resolution.Ambiguous -> {
-                    require(requireNotNull(resourceOwner) !in resolution.modules) { "Ambiguous resource reference requires manual review: "+context }
+                    require(resolution.modules.intersect(modules).isEmpty()) { "Ambiguous resource reference requires manual review: "+context }
                     false
                 }
                 ResourceVisibility.Resolution.Unknown -> error("Resource ownership or visibility is unresolved: "+context)
             }
+        fun targetsSelected(resolution: ResourceVisibility.Resolution, context: String): Boolean =
+            targetsModules(resolution,setOf(requireNotNull(resourceOwner)),context)
         fun idDeclarationTarget(file: File, namespace: String): Boolean {
             require(namespace.isEmpty()) { "ID declarations cannot be namespace-qualified: "+file.name }
             if (graph == null) return true
@@ -154,56 +167,104 @@ object XmlResourceRename {
                 else resolver.xmlQualified(consumer.path,namespace,type,old)
             return targetsSelected(resolution, (namespace.ifEmpty { consumer.path })+" in "+file.name)
         }
-        val styleableOwners = if (type == "attr") files.filter {
-            it.extension == "xml" && it.parentFile?.name?.substringBefore('-') == "values" &&
-                it.parentFile?.parentFile?.name == "res"
-        }.flatMap { file ->
-            val xml = (if (file == active) source else file.readText())
-                .replace(Regex("""<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?]]>"""), "")
-            Regex("""<declare-styleable\b[^<>]*\bname\s*=\s*["']([\w.]+)["'][^<>]*>([\s\S]*?)</declare-styleable\s*>""")
-                .findAll(xml).filter { block ->
-                    Regex("""<attr\b[^<>]*\bname\s*=\s*["']"""+Regex.escape(old)+"""["']""").containsMatchIn(block.groupValues[2])
-                }.map { it.groupValues[1].replace('.', '_') }.toList()
-        }.distinct() else emptyList()
+        fun isValues(file: File): Boolean = file.extension == "xml" &&
+            file.parentFile?.name?.substringBefore('-') == "values" && file.parentFile?.parentFile?.name == "res"
+        fun ownerModule(file: File): Boolean = graph == null || graph.owner(file)?.path == resourceOwner
+        fun memberTarget(file: File, symbol: ValueResourceSymbols.Symbol): Boolean {
+            val namespace = symbol.name.substringBefore(':',"")
+            if (symbol.explicitAttribute && namespace.isEmpty() && graph != null) {
+                val consumer = graph.owner(file) ?: error("Source module not indexed: "+file.name)
+                return targetsSelected(requireNotNull(xmlResolver).localDeclaration(consumer.path,"attr",old),file.name)
+            }
+            return xmlTarget(file,namespace)
+        }
+        val generatedRenames = linkedMapOf<String,String>()
+        val generatedOwners = linkedMapOf<String,MutableSet<String>>()
+        val knownGenerated = mutableSetOf<String>()
+        val generatedOrigins = mutableMapOf<Pair<String,String>,MutableSet<Pair<String?,String>>>()
+        val generatedArrays = mutableSetOf<Pair<String,String>>()
+        val selectedGenerated = mutableSetOf<Pair<String,String>>()
+        if (type == "attr") for (file in files.filter(::isValues)) {
+            require(file.length() <= 2*1024*1024) { "Values XML exceeds rename limit: "+file.name }
+            val text = if (file == active) source else file.readText()
+            val symbols = ValueResourceSymbols.scan(text)
+            val moduleKey = if (graph == null) ":" else
+                (graph.owner(file)?.path ?: error("Source module not indexed: "+file.name))
+            for (symbol in symbols) {
+                if (symbol.type == "styleable" && symbol.kind == ValueResourceSymbols.Kind.DECLARATION)
+                    generatedArrays.add(moduleKey to symbol.name.replace('.', '_'))
+                val field = ValueResourceSymbols.generatedField(symbol) ?: continue
+                knownGenerated.add(field)
+                generatedOrigins.getOrPut(moduleKey to field) { linkedSetOf() }.add(symbol.styleable to symbol.name)
+                if (symbol.name.substringAfter(':') != old || !memberTarget(file,symbol)) continue
+                require(':' !in symbol.name) { "Package-qualified styleable member generation requires manual review: "+file.name }
+                val replacement = requireNotNull(ValueResourceSymbols.generatedField(symbol.copy(name = newName)))
+                require(generatedRenames[field] == null || generatedRenames[field] == replacement) {
+                    "Generated styleable field is ambiguous: "+field
+                }
+                require(symbols.none { other -> other != symbol &&
+                    (ValueResourceSymbols.generatedField(other) == replacement ||
+                        other.type == "styleable" && other.name.replace('.', '_') == replacement) }) {
+                    "Generated styleable destination collision: "+replacement
+                }
+                generatedRenames[field] = replacement
+                selectedGenerated.add(moduleKey to field)
+                if (graph != null) {
+                    val module = graph.owner(file) ?: error("Source module not indexed: "+file.name)
+                    require(requireNotNull(xmlResolver).collisionCandidates(module.path,"styleable",replacement).isEmpty()) {
+                        "Generated styleable destination collision: "+replacement
+                    }
+                    generatedOwners.getOrPut(field) { linkedSetOf() }.add(module.path)
+                }
+            }
+        }
+        for ((module,field) in selectedGenerated) {
+            val destination = module to generatedRenames.getValue(field)
+            require(generatedOrigins[module to field]?.size == 1 && (module to field) !in generatedArrays) {
+                "Ambiguous generated styleable field: "+field
+            }
+            require(destination !in generatedOrigins && destination !in generatedArrays) {
+                "Generated styleable destination collision: "+destination.second
+            }
+        }
+        fun codeTarget(file: File, namespace: String, kind: String, name: String, modules: Set<String>): Boolean {
+            if (namespace == "android") return false
+            if (graph == null) {
+                require(namespace == targetNamespace) { "Unknown R namespace: "+namespace }
+                return true
+            }
+            val consumer = graph.owner(file) ?: error("Source module not indexed: "+file.name)
+            require(graph.modules.values.count { it.namespace == namespace } == 1) {
+                "Unknown or ambiguous R namespace: "+namespace+" in "+file.name
+            }
+            val resolutions = codeResolvers.map { it.code(consumer.path,namespace,kind,name) }
+            val targets = resolutions.map { targetsModules(it,modules,namespace+" in "+file.name) }.toSet()
+            require(targets.size == 1) { "R visibility differs by R class mode: "+namespace+" in "+file.name }
+            return targets.single()
+        }
         for (file in files) {
             require(file.canonicalFile.toPath().startsWith(root) && file.length() <= 2*1024*1024) { "Unsafe or oversized source file" }
             val before = if (file == active) source else file.readText()
-            if (graph != null) {
-                if (file.extension != "xml") {
-                    val rewritten = ResourceCodeRename.rewriteScoped(before,type,old,newName) { namespace ->
-                        if (namespace == "android") false
-                        else {
-                            val consumer = graph.owner(file) ?: error("Source module not indexed: "+file.name)
-                            require(graph.modules.values.count { it.namespace == namespace } == 1) {
-                                "Unknown or ambiguous R namespace: "+namespace+" in "+file.name
-                            }
-                            val resolutions = codeResolvers.map { it.code(consumer.path,namespace,type,old) }
-                            val targets = resolutions.map { targetsSelected(it,namespace+" in "+file.name) }.toSet()
-                            require(targets.size == 1) {
-                                "R visibility differs by R class mode: "+namespace+" in "+file.name
-                            }
-                            targets.single()
-                        }
-                    }
-                    if (rewritten != before) changes.add(Change(file,before,rewritten))
-                    continue
-                }
-            }
             if (file.extension != "xml") {
-                if (codeOld.containsMatchIn(before) || before.contains(old.replace('.', '_'))) {
+                var rewritten = if (graph != null) {
+                    ResourceCodeRename.rewriteScoped(before,type,old,newName) { namespace ->
+                        codeTarget(file,namespace,type,old,setOf(requireNotNull(resourceOwner)))
+                    }
+                } else if (codeOld.containsMatchIn(before) || before.contains(old.replace('.', '_'))) {
                     require(namespaces.size == 1) { "Resource namespace is ambiguous; code references require manual review" }
-                    var rewritten = ResourceCodeRename.rewrite(before, type, old, newName, namespaces.single())
-                    if (type == "attr") {
-                        val known = styleableOwners.map { it+"_"+old }.toSet()
-                        val fields = Regex("""\bR\s*\.\s*styleable\s*\.\s*(\w+_"""+Regex.escape(old)+""")\b""")
-                            .findAll(before).map { it.groupValues[1] }.toSet()
-                        require(fields.all { it in known }) { "Unknown generated styleable field requires manual review: "+file.name }
-                        for (owner in styleableOwners) {
-                            rewritten = ResourceCodeRename.rewrite(rewritten, "styleable", owner+"_"+old, owner+"_"+newName, namespaces.single())
+                    ResourceCodeRename.rewrite(before,type,old,newName,namespaces.single())
+                } else before
+                if (type == "attr") {
+                    val fields = Regex("""\bstyleable\s*\.\s*(\w+_"""+Regex.escape(old)+""")\b""")
+                        .findAll(before).map { it.groupValues[1] }.toSet()
+                    require(fields.all { it in knownGenerated }) { "Unknown generated styleable field requires manual review: "+file.name }
+                    for ((field,replacement) in generatedRenames) {
+                        rewritten = ResourceCodeRename.rewriteScoped(rewritten,"styleable",field,replacement) { namespace ->
+                            codeTarget(file,namespace,"styleable",field,generatedOwners[field].orEmpty())
                         }
                     }
-                    if (rewritten != before) changes.add(Change(file, before, rewritten))
                 }
+                if (rewritten != before) changes.add(Change(file,before,rewritten))
                 continue
             }
             val protected = protectedXml(before)
@@ -229,35 +290,60 @@ object XmlResourceRename {
                 }
             }
             if (type == "attr") {
-                val shorthand = Regex("""\?"""+Regex.escape(old)+"""(?=["'\s<])""")
-                require(!shorthand.containsMatchIn(before)) { "Shorthand theme references require manual review: "+file.name }
-                after = XmlAttributeRename.rewrite(after, old, newName)
-
+                val spans = protectedXml(after)
+                val snapshot = after
+                after = shorthandTheme.replace(snapshot) { match ->
+                    if (match.groupValues[3] == old && isReference(snapshot,match,spans) && xmlTarget(file,match.groupValues[2]))
+                        match.value.removeSuffix(old)+newName else match.value
+                }
+                after = XmlAttributeRename.rewriteScoped(after,old,newName) { namespace -> xmlTarget(file,namespace) }
             }
-            if ((graph == null || graph.owner(file)?.path == resourceOwner) &&
-                file.parentFile?.name?.substringBefore('-') == "values" && file.parentFile?.parentFile?.name == "res") {
+            if (isValues(file)) {
+                val symbols = ValueResourceSymbols.scan(after)
+                val own = ownerModule(file)
                 if (type == "style") {
-                    val child = Regex("""<style\b[^<>]*\bname\s*=\s*["']"""+Regex.escape(old)+"""\.[^"']+["']""")
-                    require(!child.containsMatchIn(before)) { "Implicit child style inheritance requires manual review: "+file.name }
-                    val parent = Regex("""(<style\b[^<>]*?\bparent\s*=\s*["'])"""+Regex.escape(old)+"""(["'])""")
-                    after = parent.replace(after) { match ->
-                        val prefix = after.substring(0, match.range.first)
-                        if (prefix.lastIndexOf("<!--") > prefix.lastIndexOf("-->") ||
-                            prefix.lastIndexOf("<![CDATA[") > prefix.lastIndexOf("]]>")) match.value
-                        else match.groupValues[1]+newName+match.groupValues[2]
-                    }
-                    require(old.substringBeforeLast('.', "") == newName.substringBeforeLast('.', "")) {
+                    if (own) require(old.substringBeforeLast('.', "") == newName.substringBeforeLast('.', "")) {
                         "Changing implicit style parent requires manual review"
                     }
+                    for (symbol in symbols.filter { it.type == "style" && it.implicitParent == old }) {
+                        require(!xmlTarget(file,"")) { "Implicit child style inheritance requires manual review: "+file.name }
+                    }
+                    if (own) require(symbols.none { it.type == "style" &&
+                        it.kind == ValueResourceSymbols.Kind.DECLARATION && it.name != old &&
+                        it.name.replace('.', '_') in setOf(old.replace('.', '_'),newName.replace('.', '_')) }) {
+                        "Generated R.style field collision: "+file.name
+                    }
                 }
-                val symbols = ValueResourceSymbols.scan(after).filter { it.type == type }
-                require(symbols.none { it.name == newName }) { "Target resource or symbol already exists: "+file.name }
-                for (symbol in symbols.filter { it.name == old }.sortedByDescending { it.nameRange.first }) {
-                    if (symbol.kind == ValueResourceSymbols.Kind.DECLARATION) {
+                val matching = symbols.filter { it.type == type }
+                if (own) require(matching.none { it.name == newName &&
+                    it.kind in setOf(ValueResourceSymbols.Kind.DECLARATION,ValueResourceSymbols.Kind.METADATA) }) {
+                    "Target resource or symbol already exists: "+file.name
+                }
+                for (symbol in matching.sortedByDescending { it.nameRange.first }) {
+                    val namespace = symbol.name.substringBefore(':',"")
+                    val localName = if (symbol.kind == ValueResourceSymbols.Kind.STYLE_PARENT)
+                        symbol.name.substringAfter(':').substringAfter("style/") else symbol.name.substringAfter(':')
+                    if (localName != old) continue
+                    val target = when (symbol.kind) {
+                        ValueResourceSymbols.Kind.DECLARATION, ValueResourceSymbols.Kind.METADATA -> own && namespace.isEmpty()
+                        ValueResourceSymbols.Kind.ATTRIBUTE_REFERENCE, ValueResourceSymbols.Kind.STYLE_PARENT ->
+                            xmlTarget(file,namespace)
+                        ValueResourceSymbols.Kind.STYLEABLE_MEMBER -> memberTarget(file,symbol)
+                    }
+                    if (!target) continue
+                    if (symbol.kind in setOf(ValueResourceSymbols.Kind.ATTRIBUTE_REFERENCE,ValueResourceSymbols.Kind.STYLEABLE_MEMBER)) {
+                        require(matching.none { other ->
+                            other.kind == symbol.kind && other.styleable == symbol.styleable &&
+                                other.name.substringAfter(':') == newName &&
+                                other.name.substringBefore(':',"") != "android"
+                        }) { "Attribute destination collision: "+file.name }
+                    }
+                    if (symbol.kind == ValueResourceSymbols.Kind.DECLARATION ||
+                        symbol.kind == ValueResourceSymbols.Kind.STYLEABLE_MEMBER && (symbol.explicitAttribute || graph == null || ownsDeclaration(file))) {
                         require(ownsDeclaration(file)) { "Unindexed resource declaration requires manual review: "+file.name }
                         declaration = true
                     }
-                    after = after.replaceRange(symbol.nameRange,newName)
+                    after = after.replaceRange(symbol.nameRange,symbol.name.removeSuffix(old)+newName)
                 }
             }
             if (after != before) changes.add(Change(file,before,after))
